@@ -1,0 +1,1649 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>崩盤前夜：全球資本戰（獨立多視角終極版）</title>
+  <style>
+    :root{
+      --navy:#071525;--navy2:#10243b;--ink:#102236;--muted:#637487;--line:#d7e0e8;
+      --bg:#edf2f6;--card:#fff;--green:#138a59;--green-soft:#e3f5ec;
+      --yellow:#b47a08;--yellow-soft:#fff4d4;--orange:#c65b13;--orange-soft:#ffeadc;
+      --red:#b93137;--red-soft:#ffe3e5;--blue:#2368b1;--blue-soft:#e5f0ff;
+      --shadow:0 12px 28px #13283b12
+    }
+    *{box-sizing:border-box}
+    body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.55 -apple-system,BlinkMacSystemFont,"Noto Sans TC","PingFang TC",sans-serif}
+    button,select,input{font:inherit}
+    button{cursor:pointer;border:0;transition:transform .12s,opacity .15s,background .15s}
+    button:hover:not(:disabled){transform:translateY(-1px)}
+    button:disabled{cursor:not-allowed;opacity:.42;transform:none}
+
+    /* 頂部資訊列 */
+    .topbar{background:linear-gradient(120deg,var(--navy),#123052);color:#fff;padding:14px clamp(14px,3vw,34px);position:sticky;top:0;z-index:10;box-shadow:0 4px 18px #06122250}
+    .brand{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+    .brand h1{font-size:20px;letter-spacing:.04em;margin:0}
+    .brand small{color:#b6c8dc}
+    .top-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+    .pill-btn{background:#203b58;color:#e6f1fc;border:1px solid #4e6e8d;border-radius:999px;padding:6px 13px;font-size:12px;font-weight:700}
+    .pill-btn.highlight{background:#16a46d;border-color:#16a46d;color:#fff}
+    .pill-btn.warn{background:#9a3412;border-color:#c2410c;color:#fff}
+
+    .stats{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin-top:12px}
+    .stat{background:#fff;color:var(--ink);border-radius:10px;padding:9px 12px;min-width:0}
+    .stat label{display:block;color:var(--muted);font-size:11px}
+    .stat strong{display:block;font-size:18px;margin-top:2px}
+    .stat.gri strong{color:var(--red)}
+    .progress{height:7px;background:#dfe8ef;border-radius:99px;overflow:hidden;margin-top:5px}
+    .progress i{display:block;height:100%;background:linear-gradient(90deg,#22a26d,#efad29,#bd3039);border-radius:99px;transition:width .25s}
+
+    .badge{display:inline-flex;align-items:center;gap:5px;border-radius:999px;padding:4px 10px;font-size:12px;font-weight:800}
+    .badge.safe{background:var(--green-soft);color:var(--green)}
+    .badge.warn{background:var(--yellow-soft);color:var(--yellow)}
+    .badge.danger{background:var(--red-soft);color:var(--red)}
+    .badge.dark{background:#1e293b;color:#f8fafc}
+
+    main{max-width:1440px;margin:0 auto;padding:20px clamp(14px,3vw,34px) 60px}
+    .layout{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:20px}
+    .card{background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);padding:18px}
+
+    /* 崩盤窗口提示橫幅 */
+    .crash-banner{display:none;background:linear-gradient(135deg,#7f1d1d,#b91c1c);color:#fff;border-radius:12px;padding:16px 20px;margin-bottom:18px;box-shadow:0 8px 24px #991b1b40;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+    .crash-banner.show{display:flex}
+    .crash-banner h3{margin:0 0 4px;font-size:17px}
+    .crash-banner p{margin:0;font-size:13px;color:#fee2e2}
+    .crash-banner button{background:#fff;color:#991b1b;font-weight:900;padding:10px 16px;border-radius:9px}
+
+    /* 角色選擇大廳 */
+    .lobby{max-width:980px;margin:10px auto}
+    .lobby-head{text-align:center;margin-bottom:20px}
+    .lobby-head h2{margin:0 0 6px;font-size:24px}
+    .lobby-head p{margin:0;color:var(--muted)}
+    .role-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:16px}
+    .role-tile{background:#fff;border:2px solid var(--line);border-radius:14px;padding:18px;text-align:left;box-shadow:var(--shadow);display:flex;flex-direction:column;justify-content:space-between;gap:10px}
+    .role-tile:hover{border-color:var(--blue);background:#f8fbff}
+    .role-tile.host-tile{grid-column:1/-1;background:linear-gradient(135deg,#0f2944,#1b426b);color:#fff;border-color:#2a5685;flex-direction:row;align-items:center}
+    .role-tile.host-tile p{color:#cbd5e1;margin:4px 0 0}
+    .role-tile .r-top{display:flex;align-items:center;gap:10px}
+    .role-tile .r-icon{font-size:32px}
+    .role-tile h3{margin:0;font-size:18px}
+    .role-tile .r-desc{font-size:12px;color:var(--muted);margin:0}
+    .role-tile .r-foot{display:flex;justify-content:space-between;align-items:center;font-size:12px;font-weight:700;color:var(--blue)}
+
+    /* 公開對手概覽列（隱私隔離） */
+    .rivals-bar{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin-bottom:18px}
+    .rival-mini{background:#fff;border:1px solid var(--line);border-radius:11px;padding:10px 12px;font-size:12px;box-shadow:0 4px 12px #00000008}
+    .rival-mini.done{background:#f8fafc;opacity:.78}
+    .rival-mini .rm-head{display:flex;justify-content:space-between;align-items:center;font-weight:800;margin-bottom:4px}
+    .rival-mini .rm-stat{color:#475569;line-height:1.45}
+
+    /* 個人專屬操作面板（超大清晰版） */
+    .solo-panel{border-top:6px solid var(--blue)}
+    .solo-header{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;padding-bottom:14px;border-bottom:1px solid var(--line)}
+    .solo-title{display:flex;align-items:center;gap:14px}
+    .solo-title .big-icon{font-size:44px}
+    .solo-title h2{margin:0;font-size:24px}
+    .solo-title p{margin:3px 0 0;color:var(--muted);font-size:13px}
+
+    .metrics-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:16px 0}
+    .metric-box{background:#f5f8fb;border:1px solid #e2e8f0;border-radius:10px;padding:11px 13px}
+    .metric-box label{display:block;font-size:11px;color:var(--muted);margin-bottom:2px}
+    .metric-box strong{font-size:19px}
+    .metric-box.secret{background:#fdf4ff;border-color:#f0abfc}
+    .metric-box.secret label{color:#86198f;font-weight:700}
+
+    .meter-box{background:#f8fafc;border-radius:10px;padding:10px 14px;margin-bottom:14px;border:1px solid var(--line)}
+    .meter-row{display:flex;align-items:center;gap:10px;font-size:13px;font-weight:700}
+    .meter-row .progress{flex:1;margin:0;height:10px}
+    .thresholds{display:flex;justify-content:space-between;font-size:11px;color:#9a3412;margin-top:4px}
+
+    .action-group{margin-top:16px}
+    .action-group h4{margin:0 0 8px;font-size:13px;color:var(--muted);letter-spacing:.03em}
+    .btn-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:9px}
+    .act-btn{background:#f8fafc;color:var(--ink);border:1px solid #cbd5e1;padding:11px 13px;border-radius:10px;font-size:13px;font-weight:700;text-align:left;display:flex;flex-direction:column;gap:2px}
+    .act-btn small{font-size:11px;font-weight:400;color:var(--muted)}
+    .act-btn:hover:not(:disabled){background:#eff6ff;border-color:#60a5fa}
+    .act-btn.special{background:#fffbeb;border-color:#fcd34d;color:#78350f}
+    .act-btn.free{background:#ecfdf5;border-color:#6ee7b7;color:#065f46}
+    .act-btn.ultimate{background:#fef2f2;border-color:#fca5a5;color:#991b1b}
+    .act-btn.trump{background:#1e1b4b;border-color:#4338ca;color:#e0e7ff}
+    .act-btn.trump small{color:#a5b4fc}
+
+    /* 中央戰情室面板 */
+    .event-box{display:grid;grid-template-columns:1.25fr 1fr;gap:16px;align-items:stretch}
+    .event-card{border-radius:13px;padding:20px;color:#fff;min-height:170px;background:linear-gradient(135deg,#183c65,#0a1c31);position:relative;overflow:hidden}
+    .event-card h3{font-size:22px;margin:6px 0 8px}
+    .event-card p{margin:0;color:#dceaf8}
+    .event-card.pending{background:linear-gradient(135deg,#293749,#152132);display:grid;place-items:center;text-align:center;color:#aebfd1}
+    .event-actions{display:flex;flex-direction:column;gap:9px;justify-content:center}
+    .big-btn{width:100%;text-align:left;background:#f3f7fa;border:1px solid var(--line);padding:12px 14px;border-radius:10px;color:var(--ink);font-weight:800}
+    .big-btn.green{background:#e5f6ee;border-color:#a9dec6;color:#106e4a}
+    .big-btn.blue{background:#e7f1ff;border-color:#b7d2f1;color:#17538c}
+    .big-btn.red{background:#fff0f0;border-color:#f2b8bc;color:#96232a}
+
+    .host-players{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:16px}
+    .host-pcard{border:1px solid var(--line);border-radius:11px;padding:12px;background:#f8fafc}
+    .host-pcard h4{margin:0 0 6px;display:flex;justify-content:space-between;align-items:center}
+
+    /* 戰報 Log */
+    .log-panel{position:sticky;top:145px;height:max-content}
+    .log-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+    .log{height:460px;overflow:auto;background:#0c1c2b;border-radius:10px;padding:10px;color:#cfe4f6;font-size:12px}
+    .log p{margin:0;padding:7px 0;border-bottom:1px solid #ffffff14}
+    .log p:first-child{color:#91f0c4}
+    .log time{color:#7a9ab4;margin-right:5px}
+
+    /* 防窺交接遮罩 & 彈窗 */
+    .overlay{position:fixed;inset:0;background:#071525d9;display:none;align-items:center;justify-content:center;padding:18px;z-index:40;backdrop-filter:blur(6px)}
+    .overlay.show{display:flex}
+    .modal{width:min(640px,100%);max-height:88vh;overflow:auto;background:#fff;border-radius:16px;box-shadow:0 24px 80px #0009;padding:24px}
+    .modal h2{margin:0 0 10px}
+    .modal .close{float:right;background:#edf2f6;border-radius:8px;padding:6px 10px;font-weight:700}
+    .privacy-box{text-align:center;padding:20px 10px}
+    .privacy-box .p-icon{font-size:56px;margin-bottom:8px}
+    .rank-table{width:100%;border-collapse:collapse;margin:12px 0}
+    .rank-table th,.rank-table td{text-align:left;padding:9px;border-bottom:1px solid var(--line)}
+    .target-list{display:grid;gap:8px;margin-top:12px}
+    .target-btn{background:#f1f5f9;border:1px solid #cbd5e1;padding:12px;border-radius:10px;text-align:left;font-weight:700;display:flex;justify-content:space-between}
+    .target-btn:hover{background:#e0f2fe;border-color:#38bdf8}
+
+    .toast{position:fixed;right:20px;bottom:20px;background:#102b45;color:#fff;border-radius:10px;padding:12px 16px;box-shadow:0 8px 26px #0004;display:none;z-index:50;font-weight:700}
+    .toast.show{display:block}
+
+    @media(max-width:1050px){
+      .layout{grid-template-columns:1fr}
+      .log-panel{position:static}
+      .log{height:220px}
+      .rivals-bar{grid-template-columns:repeat(2,1fr)}
+      .role-grid{grid-template-columns:1fr 1fr}
+      .host-players{grid-template-columns:1fr 1fr}
+    }
+    @media(max-width:650px){
+      .stats{grid-template-columns:repeat(2,1fr)}
+      .metrics-grid{grid-template-columns:repeat(2,1fr)}
+      .role-grid,.host-players,.event-box{grid-template-columns:1fr}
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div>
+        <h1>🌐 崩盤前夜：全球資本戰</h1>
+        <small id="viewSubtitle">獨立多視角終極版・六人各自操作（支援多分頁即時同步）</small>
+      </div>
+      <div class="top-controls">
+        <span id="roundBadge" class="badge safe">● R1 泡沫期</span>
+        <button class="pill-btn" id="switchRoleBtn">🔄 切換我的角色視角</button>
+        <button class="pill-btn" id="openHostBtn">📺 戰情室主控台</button>
+        <button class="pill-btn" id="topRandomAIBtn">🎲 隨機分配 AI</button>
+        <button class="pill-btn" id="topRunAIBtn">🤖 執行所有 AI</button>
+        <button class="pill-btn" id="syncModalBtn">🔗 多裝置同步碼</button>
+      </div>
+    </div>
+    <div class="stats">
+      <div class="stat"><label>當前回合 / 難度</label><strong id="roundStat">R1 / 12 (Lv.4)</strong></div>
+      <div class="stat gri"><label>GRI 全球風險指數</label><strong id="griStat">0 / 20</strong><div class="progress"><i id="griBar" style="width:0%"></i></div></div>
+      <div class="stat"><label>房產基準市價</label><strong id="housePrice">500 萬</strong></div>
+      <div class="stat"><label>股票基準市價</label><strong id="stockPrice">200 萬</strong></div>
+      <div class="stat"><label>市場狀態</label><strong id="marketState"><span class="badge safe">✅ 正常交易</span></strong></div>
+    </div>
+  </header>
+
+  <main>
+    <!-- 崩盤後抄底與清算窗口橫幅 -->
+    <div id="crashBanner" class="crash-banner">
+      <div>
+        <h3>💥 金融海嘯已爆發！進入「崩盤後抄底與底牌結算窗口」</h3>
+        <p>持有崩盤底牌的角色（地產大亨【崩盤入手】、中產家庭【危機翻身】）現在可發動底牌抄底！全部操作完畢後，請點擊右側按鈕完成最終排行榜結算。</p>
+      </div>
+      <button id="finalizeCrashBtn">🏁 完成最終清算並看排行榜</button>
+    </div>
+
+    <!-- 1. 角色選擇大廳 -->
+    <section id="lobbyView" class="lobby" style="display:none">
+      <div class="lobby-head">
+        <h2>🎭 請選擇你的操作視角（六人各自獨立操作）</h2>
+        <p>每位玩家請在自己的手機／平板／分頁點擊自己的角色；若多人共用一台設備，切換時會自動開啟防窺遮罩。</p>
+        <div style="margin-top:12px;display:flex;justify-content:center;gap:8px;flex-wrap:wrap">
+          <label style="display:flex;align-items:center;gap:6px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;padding:5px 9px;font-weight:700">真人玩家人數
+            <select id="lobbyHumanCount" style="padding:3px 6px;border-radius:6px;border:1px solid #cbd5e1"><option value="4">4 人</option><option value="5">5 人</option><option value="6" selected>6 人</option></select>
+          </label>
+          <select id="lobbyLevel" style="padding:7px 12px;border-radius:8px;border:1px solid #cbd5e1;font-weight:700">
+            <option value="1">🟢 Lv.1 大一局（基礎現金流）</option>
+            <option value="2">🟡 Lv.2 大二局（信用與升降息）</option>
+            <option value="3">🟠 Lv.3 大三局（洗綠／查水表／CDS）</option>
+            <option value="4" selected>🔴 Lv.4 大四局（GRI崩盤／大絕／CDO全開）</option>
+          </select>
+          <button class="pill-btn" id="lobbyRandomAIBtn">🎲 隨機分配 AI 補位</button>
+          <button class="pill-btn" id="lobbyRunAIBtn">🤖 執行本回合所有 AI</button>
+          <button class="pill-btn highlight" id="lobbyNewGame">🚀 重置並開始全新一局</button>
+        </div>
+      </div>
+      <div class="role-grid" id="roleGrid"></div>
+    </section>
+
+    <!-- 2. 遊戲主畫面（左側：個人獨立面板 OR 戰情室主控台；右側：即時戰報） -->
+    <div id="gameLayout" class="layout" style="display:none">
+      <section id="workspace"></section>
+      <aside class="card log-panel">
+        <div class="log-head">
+          <h3 style="margin:0;font-size:16px">📡 即時公開戰報</h3>
+          <button class="pill-btn warn" id="undoBtn" style="padding:4px 9px">↩️ 復原</button>
+        </div>
+        <div id="log" class="log"></div>
+        <div style="margin-top:12px;font-size:12px;color:var(--muted);background:#f8fafc;padding:10px;border-radius:9px;border:1px solid var(--line)">
+          <b>💡 獨立視角防窺機制</b><br>
+          你只能看到自己的<b>暗牌、黑錢、假洗綠與 CDS 部位</b>；其他對手的秘密資訊已自動隱藏。<br>
+          利率：信用 80+ (10%)｜60–79 (20%)｜1–59 (30%)｜0 (禁借)。
+        </div>
+      </aside>
+    </div>
+  </main>
+
+  <!-- 通用互動／防窺／排行榜彈窗 -->
+  <div id="modalOverlay" class="overlay">
+    <div class="modal">
+      <button class="close" id="closeModal">✕ 關閉</button>
+      <div id="modalContent"></div>
+    </div>
+  </div>
+  <div id="toast" class="toast"></div>
+
+  <script>
+  (()=>{
+    'use strict';
+    const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+    const STORAGE_KEY = 'capital_war_v4_state';
+    const channel = ('BroadcastChannel' in window) ? new BroadcastChannel('capital_war_v4_sync') : null;
+
+    const roleDefs=[
+      {id:'tycoon',name:'地產大亨',icon:'🏢',color:'#bd7b28',tagline:'重資產收租霸主・警惕維護費與流動性斷鏈',cash:1200,credit:70,greenHouse:2,brownHouse:2},
+      {id:'middle',name:'中產家庭',icon:'🏠',color:'#138a59',tagline:'穩定薪水與定存複利・抗壓韌性極強',cash:800,credit:80,greenHouse:1,brownHouse:0},
+      {id:'scam',name:'詐騙集團',icon:'🕴️',color:'#9a4ca3',tagline:'地下黑錢與數位洗綠・在風險100爆雷邊緣遊走',cash:300,credit:40,blackMoney:3000,risk:30},
+      {id:'gov',name:'政府官員',icon:'🏛️',color:'#2368b1',tagline:'合法抽稅與政策調控・平衡民怨與系統風險',cash:1200,policy:5,resentment:0},
+      {id:'trader',name:'交易員',icon:'📈',color:'#c04b4b',tagline:'市場嗅覺預知事件・槓桿做多與CDS做空',cash:800,credit:75,greenStock:2,brownStock:4},
+      {id:'bank',name:'銀行家',icon:'🏦',color:'#475569',tagline:'放款收息與CDO證券化・受巴塞爾1000萬準備金約束',cash:3000,credit:90,greenStock:2,brownStock:3}
+    ];
+
+    const events=[
+      {id:'gift',phase:'泡沫期',name:'葛林斯潘的禮物',desc:'本回合利息減半；房產市價 +100 萬；GRI +1。',cls:'green'},
+      {id:'cdo',phase:'泡沫期',name:'金融創新時代',desc:'本回合發行 CDO 收益雙倍（1000萬）；市場標記「次貸潛伏」。',cls:'blue'},
+      {id:'esg',phase:'泡沫期',name:'ESG 碳中和補貼',desc:'每張綠色資產獲 100 萬補貼；每張棕色資產繳 50 萬碳稅。',cls:'green'},
+      {id:'hotmoney',phase:'泡沫期',name:'熱錢湧入',desc:'房產市價 +100 萬；地產大亨本回合免繳維護費。',cls:'green'},
+      {id:'fed',phase:'緊縮期',name:'FED 暴力升息',desc:'本回合利息加倍；房產與股票各 -100 萬；曾降息則 GRI +2。',cls:'danger'},
+      {id:'muddy',phase:'緊縮期',name:'渾水做空報告',desc:'政府官員獲得 2 點額外政策點數，可立即執行查水表。',cls:'danger'},
+      {id:'raw',phase:'緊縮期',name:'原物料超級循環',desc:'通膨侵蝕購買力，中產家庭本回合薪水減半（100萬）。',cls:'blue'},
+      {id:'subprime',phase:'緊縮期',name:'次貸違約潮',desc:'所有有負債的玩家強制償還 200 萬本金（現金不足者信用 -15）。',cls:'danger'},
+      {id:'lehman',phase:'黑天鵝',name:'雷曼時刻',desc:'立即觸發金融海嘯崩盤！若曾標記次貸潛伏，銀行家信用直接歸零。',cls:'danger'},
+      {id:'dotcom',phase:'黑天鵝',name:'達康泡沫破裂',desc:'科技股全面泡沫化，全場股票市價歸零！',cls:'danger'},
+      {id:'flash',phase:'黑天鵝',name:'演算法閃電崩盤',desc:'全場股票強制以目前市價 10% 殘值清算變現。',cls:'danger'},
+      {id:'run',phase:'黑天鵝',name:'銀行業擠兌風暴',desc:'銀行家現金不足 1000 萬時立即信用歸零並沒收所有股票。',cls:'danger'}
+    ];
+
+    let state, history=[], pendingEvent=null, eventDeck=[], currentLevel=4, toastTimer;
+    // 當前分頁的操作視角：null = 大廳, 'host' = 戰情室主控台, 或 roleId ('tycoon' 等)
+    let activeView = new URLSearchParams(location.search).get('role') || null;
+
+    const clone = x => JSON.parse(JSON.stringify(x));
+    const money = n => `${Math.round(n).toLocaleString('zh-TW')} 萬`;
+    const player = id => state.players.find(p => p.id === id);
+    const phase = () => state.round <= 4 ? '泡沫期' : state.round <= 8 ? '緊縮期' : '黑天鵝';
+
+    function shuffle(arr){
+      const a = clone(arr);
+      for(let i=a.length-1;i>0;i--){
+        const j=Math.floor(Math.random()*(i+1));
+        [a[i],a[j]]=[a[j],a[i]];
+      }
+      return a;
+    }
+
+    function buildDeckForPhase(lv, r){
+      const ph = r <= 4 ? '泡沫期' : r <= 8 ? '緊縮期' : '黑天鵝';
+      let pool;
+      if(lv === 1) pool = events.filter(e => e.phase === '泡沫期' && e.id !== 'cdo');
+      else if(lv < 4) pool = events.filter(e => e.phase !== '黑天鵝' && e.id !== 'cdo');
+      else pool = events.filter(e => e.phase === ph);
+      return shuffle(pool);
+    }
+
+    function baseState(){
+      return {
+        level: currentLevel,
+        humanCount: 6,
+        round: 1,
+        gri: 0,
+        housePrice: 500,
+        stockPrice: 200,
+        subprime: false,
+        crashed: false,
+        ended: false,
+        settled: false,
+        turnEvent: null,
+        logs: [],
+        players: roleDefs.map(r => ({
+          ...r,
+          human: true,
+          mainUsed: false,
+          freeUsed: false,
+          insurance: 0,
+          cds: 0,
+          debt: 0,
+          bankDebt: 0,
+          interestStreak: 0,
+          foam: 0,
+          fakeGreenHouse: 0,
+          fakeGreenStock: 0,
+          shutdownRound: 0,
+          hidden: { ultUsed: false, trumpUsed: false }
+        }))
+      };
+    }
+
+    // 多分頁即時同步廣播
+    function broadcastSync(){
+      const payload = { state, pendingEvent, eventDeck, currentLevel };
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(payload)); } catch(e){}
+      if(channel) channel.postMessage({ type: 'SYNC', payload });
+    }
+
+    if(channel){
+      channel.onmessage = e => {
+        if(e.data?.type === 'SYNC' && e.data.payload){
+          state = e.data.payload.state;
+          pendingEvent = e.data.payload.pendingEvent;
+          eventDeck = e.data.payload.eventDeck;
+          currentLevel = e.data.payload.currentLevel;
+          render();
+        }
+      };
+    }
+    window.addEventListener('storage', e => {
+      if(e.key === STORAGE_KEY && e.newValue){
+        const p = JSON.parse(e.newValue);
+        state = p.state; pendingEvent = p.pendingEvent; eventDeck = p.eventDeck; currentLevel = p.currentLevel;
+        render();
+      }
+    });
+
+    function requiredLevel(id){
+      if(['borrow','repay','lend','rateCut','rateHike','leverage'].includes(id)) return 2;
+      if(['washGreen','inspect','cds','halfHouse','postCrash','whiteGlove','bearKing','order','seize'].includes(id)) return 3;
+      if(['monopoly','awakening','escape','bailout','predict','tooBig','issueCDO'].includes(id)) return 4;
+      return 1;
+    }
+    const unlocked = id => currentLevel >= requiredLevel(id);
+
+    function log(msg){
+      state.logs.unshift({ r: state.round, msg });
+      if(state.logs.length > 80) state.logs.pop();
+    }
+
+    function snapshot(){
+      history.push(clone({ state, pendingEvent, eventDeck }));
+      if(history.length > 30) history.shift();
+    }
+
+    function restore(){
+      if(!history.length){ toast('目前沒有可復原的操作'); return; }
+      const x = history.pop();
+      state = x.state; pendingEvent = x.pendingEvent; eventDeck = x.eventDeck;
+      broadcastSync();
+      render();
+      toast('已復原上一步操作');
+    }
+
+    function toast(msg){
+      const el=$('#toast');
+      el.textContent=msg;
+      el.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer=setTimeout(()=>el.classList.remove('show'),2400);
+    }
+
+    function totalAssetValue(p){
+      return p.cash
+        + ((p.greenHouse||0) + (p.brownHouse||0)) * state.housePrice
+        + ((p.greenStock||0) + (p.brownStock||0)) * state.stockPrice;
+    }
+
+    // 借款增加的現金不能反過來墊高自己的借款上限；以扣除既有負債後的資產基礎計算。
+    function debtCeiling(p){
+      return Math.max(0, (totalAssetValue(p) - (p.debt||0)) * 2);
+    }
+
+    function netWorth(p){
+      return totalAssetValue(p) - p.debt;
+    }
+
+    function creditRate(p){
+      if(p.credit >= 80) return 0.10;
+      if(p.credit >= 60) return 0.20;
+      return 0.30;
+    }
+
+    function fisherYates(list){
+      const a = list.slice();
+      for(let i=a.length-1;i>0;i--){
+        const j = Math.floor(Math.random() * (i + 1));
+        [a[i], a[j]] = [a[j], a[i]];
+      }
+      return a;
+    }
+
+    function setRandomAI(humanCount){
+      const count = Math.max(4, Math.min(6, Number(humanCount) || 6));
+      const order = fisherYates(state.players.map(p => p.id));
+      state.humanCount = count;
+      state.players.forEach(p => { p.human = false; });
+      order.slice(0, count).forEach(id => { player(id).human = true; });
+    }
+
+    function hostOnly(){
+      if(activeView !== null && activeView !== 'host'){
+        toast('請由角色大廳或中央戰情室設定 AI');
+        return false;
+      }
+      return true;
+    }
+
+    function randomizeAI(){
+      if(!hostOnly() || state.ended) return;
+      snapshot();
+      setRandomAI($('#lobbyHumanCount')?.value || state.humanCount || 6);
+      log(`🎲 已從六大角色中隨機分配 ${state.humanCount} 位真人與 ${6-state.humanCount} 位 AI。`);
+      broadcastSync(); render(); toast('AI 補位已隨機分配');
+    }
+
+    function aiAction(p){
+      if(p.mainUsed || p.shutdownRound === state.round) return;
+      if(p.id === 'scam'){
+        if(p.risk >= 60 && p.cash >= 200){
+          handleAction(p, 'bribe');
+          if(p.blackMoney >= 200) handleAction(p, 'launder');
+          else if(currentLevel >= 3) handleAction(p, 'washGreen');
+        } else if(currentLevel >= 3 && ((p.brownHouse||0) + (p.brownStock||0) > 0)) handleAction(p, 'washGreen');
+        else handleAction(p, 'launder');
+      } else if(p.id === 'bank'){
+        if(currentLevel >= 2 && p.cash < 1500) handleAction(p, 'repay');
+        else if(currentLevel >= 2) handleAction(p, 'lend');
+        else handleAction(p, 'buyStock');
+      } else if(p.id === 'trader'){
+        if(currentLevel >= 3 && state.gri >= 12) handleAction(p, 'cds');
+        else handleAction(p, 'buyStock');
+      } else if(p.id === 'gov'){
+        if(currentLevel >= 2 && state.gri >= 12) handleAction(p, 'rateCut');
+        else handleAction(p, 'subsidy');
+      } else if(p.id === 'tycoon'){
+        handleAction(p, 'buyHouse');
+      } else if(p.cash > state.housePrice){
+        handleAction(p, 'buyHouse');
+      } else if(currentLevel >= 2){
+        handleAction(p, 'borrow');
+      } else {
+        handleAction(p, 'fixedDeposit');
+      }
+      log(`🤖 AI 已完成 ${p.name} 的本回合策略。`);
+    }
+
+    function runAllAI(){
+      if(!hostOnly() || state.ended) return;
+      const ais = state.players.filter(p => !p.human);
+      if(!ais.length){ toast('目前沒有 AI 替補角色'); return; }
+      ais.forEach(aiAction);
+      broadcastSync(); render(); toast(`已執行 ${ais.length} 位 AI 角色`);
+    }
+
+    function actionGuard(p, free=false, allowDuringCrash=false){
+      if(state.ended){ toast('本局已徹底結束，請開啟新局'); return false; }
+      if(state.crashed && !allowDuringCrash){ toast('💥 崩盤窗口僅限發動【崩盤底牌】或執行最終清算！'); return false; }
+      if(p.shutdownRound === state.round){ toast(`${p.name} 本回合停擺中，無法執行行動`); return false; }
+      if(!free && p.mainUsed){ toast(`${p.name} 本回合主要行動已使用（綠色自由動作仍可使用）`); return false; }
+      return true;
+    }
+
+    function spend(p, n){
+      if(p.cash < n){ toast(`${p.name} 的合法現金不足（需 ${money(n)}）`); return false; }
+      p.cash -= n;
+      return true;
+    }
+
+    function checkScamRisk(p){
+      if(p.id !== 'scam' || p.risk < 100) return;
+      if(currentLevel >= 3 && !p.hidden.trumpUsed){
+        p.hidden.trumpUsed = true;
+        p.blackMoney = Math.floor(p.blackMoney / 2);
+        p.risk = 50;
+        log('🛡️ 詐騙集團風險達 100，反轉底牌【白手套擋刀】自動保命：保留一半黑錢、免除停擺，風險退回 50。');
+      } else {
+        p.cash = Math.max(0, p.cash - 500);
+        p.blackMoney = 0;
+        p.shutdownRound = state.round + 1;
+        p.risk = 50;
+        log('🚨 專案小組查緝詐騙集團：沒收 500 萬現金與全部黑錢，下回合停擺，風險退回 50。');
+      }
+    }
+
+    function checkGovResentment(p){
+      if(p.id !== 'gov' || p.resentment < 100) return;
+      p.policy = 0;
+      p.cash = Math.max(0, p.cash - 500);
+      p.shutdownRound = state.round + 1;
+      p.resentment = 50;
+      log('🔥 政府官員民怨達 100 爆發街頭暴動！政策點數歸零、沒收 500 萬現金，下回合停擺。');
+    }
+
+    function checkTraderBust(p){
+      if(p.id !== 'trader') return;
+      if(netWorth(p) < 1000 && p.credit > 0){
+        const totalStock = (p.greenStock||0) + (p.brownStock||0);
+        p.cash += Math.round(totalStock * state.stockPrice * 0.5);
+        p.greenStock = 0; p.brownStock = 0; p.fakeGreenStock = 0;
+        p.credit = 0;
+        log('💥 交易員總淨值跌破本金 50%（1000萬）觸發爆倉！股票強制半價拍賣，穆迪信用歸零！');
+      }
+    }
+
+    function checkBankReserve(p){
+      if(p.id !== 'bank' || p.cash >= 1000) return;
+      if(p.hidden.reservePenaltyRound === state.round) return;
+      p.hidden.reservePenaltyRound = state.round;
+      p.credit = Math.max(0, (p.credit||0) - 20);
+      p.shutdownRound = state.round + 1;
+      log('🚨 銀行家違反《巴塞爾協定》（準備金低於 1000 萬）！信用 -20 且下回合停擺！');
+    }
+
+    function perform(p, fn, desc, { free=false, allowDuringCrash=false } = {}){
+      if(!actionGuard(p, free, allowDuringCrash)) return;
+      snapshot();
+      if(fn() !== false){
+        if(free) p.freeUsed = true;
+        else p.mainUsed = true;
+        checkScamRisk(p);
+        checkGovResentment(p);
+        checkTraderBust(p);
+        checkBankReserve(player('bank'));
+        log(`${p.icon} ${p.name}${desc}`);
+        broadcastSync();
+        render();
+      } else {
+        history.pop();
+      }
+    }
+
+    // --- 通用與專屬行動 ---
+    function handleAction(p, id){
+      if(!unlocked(id)){ toast(`此技能需 Lv.${requiredLevel(id)} 難度才能使用`); return; }
+
+      // 1. 基礎市場買賣與借貸
+      if(id === 'buyHouse') return perform(p, ()=>{
+        if(!spend(p, state.housePrice)) return false;
+        p.greenHouse = (p.greenHouse||0) + 1;
+      }, `買入 1 棟綠色房產，支付 ${money(state.housePrice)}。`);
+
+      if(id === 'sellHouse') return perform(p, ()=>{
+        if(!(p.greenHouse||0) && !(p.brownHouse||0)){ toast('沒有可賣出的房產'); return false; }
+        if(p.brownHouse > 0) p.brownHouse--;
+        else {
+          p.greenHouse--;
+          if((p.fakeGreenHouse||0) > p.greenHouse) p.fakeGreenHouse = p.greenHouse;
+        }
+        p.cash += state.housePrice;
+      }, `賣出 1 棟房產，取得 ${money(state.housePrice)}。`);
+
+      if(id === 'buyStock') return perform(p, ()=>{
+        if(!spend(p, state.stockPrice)) return false;
+        p.greenStock = (p.greenStock||0) + 1;
+      }, `買入 1 張綠色股票，支付 ${money(state.stockPrice)}。`);
+
+      if(id === 'sellStock') return perform(p, ()=>{
+        if(!(p.greenStock||0) && !(p.brownStock||0)){ toast('沒有可賣出的股票'); return false; }
+        if(p.brownStock > 0) p.brownStock--;
+        else {
+          p.greenStock--;
+          if((p.fakeGreenStock||0) > p.greenStock) p.fakeGreenStock = p.greenStock;
+        }
+        p.cash += state.stockPrice;
+      }, `賣出 1 張股票，取得 ${money(state.stockPrice)}。`);
+
+      if(id === 'buyInsurance') return perform(p, ()=>{
+        if(!spend(p, 50)) return false;
+        p.insurance++;
+      }, '購買 1 張保險卡，支付 50 萬。');
+
+      if(id === 'useInsurance') return perform(p, ()=>{
+        if(!p.insurance){ toast('目前沒有保險卡'); return false; }
+        p.insurance--;
+        p.cash += 300;
+      }, '啟動保險理賠，獲得 300 萬補償。', { free: true });
+
+      if(id === 'borrow') return perform(p, ()=>{
+        if(p.credit === undefined || p.credit <= 0){ toast('信用破產（0分），系統禁止借款'); return false; }
+        const maxDebt = debtCeiling(p);
+        if(p.debt + 500 > maxDebt){ toast(`超過負債上限（總資產 2 倍 = ${money(maxDebt)}）`); return false; }
+        p.debt += 500;
+        p.cash += 500;
+      }, '向系統金融機構借款 500 萬。');
+
+      if(id === 'repay') return perform(p, ()=>{
+        if(!p.debt || !p.cash){ toast('無債務或現金不足'); return false; }
+        const n = Math.min(p.debt, p.cash);
+        p.cash -= n;
+        p.debt -= n;
+        if(p.bankDebt > 0) p.bankDebt = Math.max(0, p.bankDebt - n);
+      }, '償還債務。');
+
+      // 2. 地產大亨
+      if(id === 'mortgage') return perform(p, ()=>{
+        if(!(p.greenHouse||0) && !(p.brownHouse||0)){ toast('沒有房產可抵押'); return false; }
+        if(p.brownHouse > 0) p.brownHouse--; else p.greenHouse--;
+        p.cash += 250;
+      }, '發動【強制換金】抵押 1 房，取得 250 萬現金。');
+
+      if(id === 'fireSale') return perform(p, ()=>{
+        if(!(p.greenHouse||0) && !(p.brownHouse||0)){ toast('沒有房產可拋售'); return false; }
+        if(p.brownHouse > 0) p.brownHouse--; else p.greenHouse--;
+        p.cash += 400;
+      }, '發動【江湖救急】緊急拋售 1 房，取得 400 萬。');
+
+      if(id === 'monopoly') return perform(p, ()=>{
+        if(p.hidden.ultUsed){ toast('本局大絕招已使用過'); return false; }
+        if((p.greenHouse||0) + (p.brownHouse||0) < 6){ toast('需持有至少 6 棟房產才能發動'); return false; }
+        let collected = 0;
+        state.players.forEach(q => {
+          if(q.id !== p.id){
+            const pay = Math.min(500, q.cash);
+            q.cash -= pay;
+            collected += pay;
+          }
+        });
+        p.cash += collected;
+        p.hidden.ultUsed = true;
+      }, '發動明牌大絕【地產壟斷】！向全場對手徵收過路費。');
+
+      if(id === 'halfHouse') return perform(p, ()=>{
+        if(p.hidden.trumpUsed){ toast('本局反轉底牌已使用過'); return false; }
+        if(!state.crashed){ toast('須等金融海嘯崩盤後才能翻開此底牌'); return false; }
+        const cost = Math.round(state.housePrice * 0.5);
+        if(!spend(p, cost)) return false;
+        p.greenHouse = (p.greenHouse||0) + 1;
+        p.hidden.trumpUsed = true;
+      }, '翻開反轉底牌【崩盤入手】，以半價抄底買入 1 棟房產！', { allowDuringCrash: true });
+
+      // 3. 中產家庭
+      if(id === 'fixedDeposit') return perform(p, ()=>{
+        if(p.hidden.deposited){ toast('目前已有定存在進行中'); return false; }
+        if(!spend(p, 500)) return false;
+        p.hidden.deposited = true;
+        p.hidden.depositRound = state.round;
+      }, '將 500 萬存入【家庭儲蓄】，下回合結算時領回 600 萬（含 20% 利息）。');
+
+      if(id === 'awakening') return perform(p, ()=>{
+        if(p.hidden.ultUsed){ toast('本局大絕招已使用過'); return false; }
+        if(p.cash >= 100){ toast('須在現金低於 100 萬時才能發動'); return false; }
+        p.cash += 300;
+        p.hidden.ultUsed = true;
+      }, '發動明牌大絕【中產覺醒】，獲得政府與系統補助 300 萬！');
+
+      if(id === 'postCrash') return perform(p, ()=>{
+        if(p.hidden.trumpUsed){ toast('本局反轉底牌已使用過'); return false; }
+        if(!state.crashed){ toast('須等金融海嘯崩盤後才能翻開此底牌'); return false; }
+        const cost = Math.round(state.housePrice * 0.7);
+        if(!spend(p, cost)) return false;
+        p.greenHouse = (p.greenHouse||0) + 1;
+        p.hidden.trumpUsed = true;
+      }, '翻開反轉底牌【危機翻身】，以 7 折優惠抄底買入 1 棟房產！', { allowDuringCrash: true });
+
+      // 4. 詐騙集團
+      if(id === 'launder') return perform(p, ()=>{
+        if(p.blackMoney < 200){ toast('黑錢不足 200 萬'); return false; }
+        p.blackMoney -= 200;
+        p.cash += 200;
+      }, '執行【資金漂白】，將 200 萬黑錢轉為合法現金。');
+
+      if(id === 'washGreen') return perform(p, ()=>{
+        if(p.hidden.washGreenRound === state.round){ toast('每回合限執行一次數位洗綠'); return false; }
+        if(p.brownHouse > 0){
+          p.brownHouse--; p.greenHouse++; p.fakeGreenHouse = (p.fakeGreenHouse||0) + 1;
+        } else if(p.brownStock > 0){
+          p.brownStock--; p.greenStock++; p.fakeGreenStock = (p.fakeGreenStock||0) + 1;
+        } else {
+          toast('目前沒有棕色一般資產可供洗綠'); return false;
+        }
+        p.risk += 10;
+        p.hidden.washGreenRound = state.round;
+      }, '在暗網執行【數位洗綠】，將 1 張棕色資產偽裝成 ESG 綠色資產（風險 +10）。', { free: true });
+
+      if(id === 'manipulate') return perform(p, ()=>{
+        p.cash += 200;
+        p.risk += 20;
+        state.housePrice += 50;
+        state.stockPrice += 20;
+      }, '發動【市場操弄】拉抬行情，非法獲利 200 萬（風險 +20）。');
+
+      if(id === 'bribe') return perform(p, ()=>{
+        if(!spend(p, 200)) return false;
+        p.risk = Math.max(0, p.risk - 10);
+      }, '支付 200 萬合法現金打點關係，風險值下降 10。', { free: true });
+
+      if(id === 'escape') return perform(p, ()=>{
+        if(p.hidden.ultUsed){ toast('本局大絕招已使用過'); return false; }
+        if(p.risk < 80 || p.blackMoney < 1000){ toast('需風險值 ≥ 80 且黑錢 ≥ 1000 萬'); return false; }
+        p.blackMoney -= 1000;
+        p.risk = 50;
+        p.hidden.ultUsed = true;
+      }, '發動明牌大絕【金蟬脫殼】，銷毀 1000 萬黑錢，風險值降回 50！');
+
+      if(id === 'whiteGlove') return perform(p, ()=>{
+        if(p.hidden.trumpUsed){ toast('本局反轉底牌已使用過'); return false; }
+        p.hidden.trumpUsed = true;
+        p.risk = Math.max(0, p.risk - 30);
+      }, '主動翻開反轉底牌【白手套擋刀】，切割罪責使風險值大幅下降 30！');
+
+      // 5. 政府官員
+      if(id === 'rateCut') return perform(p, ()=>{
+        if(p.policy < 2){ toast('政策點數不足 2 點'); return false; }
+        p.policy -= 2;
+        state.housePrice += 100;
+        state.stockPrice += 100;
+        state.gri = Math.min(20, state.gri + 1);
+        p.resentment += 20;
+        state.rateCutUsed = true;
+      }, '消耗 2 點政策宣布【降息】：全場房產與股票 +100 萬、GRI +1、民怨 +20。');
+
+      if(id === 'rateHike') return perform(p, ()=>{
+        if(p.policy < 2){ toast('政策點數不足 2 點'); return false; }
+        p.policy -= 2;
+        state.housePrice = Math.max(0, state.housePrice - 100);
+        state.stockPrice = Math.max(0, state.stockPrice - 100);
+        state.gri = Math.max(0, state.gri - 1);
+        p.resentment += 20;
+      }, '消耗 2 點政策宣布【升息】：全場房產與股票 -100 萬、GRI -1、民怨 +20。');
+
+      if(id === 'inspect'){
+        if(!actionGuard(p)) return;
+        if(p.policy < 3){ toast('查水表需要 3 點政策點數'); return; }
+        const candidates = state.players.filter(q => q.id !== 'gov');
+        openModal(`
+          <h2>🔍 選擇【金融監管・查水表】稽查對象</h2>
+          <p style="color:var(--muted)">消耗 3 點政策點數。若查獲對方持有「假綠洗綠資產」，罰款 600 萬歸國庫且對方信用歸零；若查錯人（對方無造假），政府須賠償對方 300 萬且民怨 +30！</p>
+          <div class="target-list">
+            ${candidates.map(t => `<button class="target-btn" data-inspect-target="${t.id}"><span>${t.icon} ${t.name}</span><span>公開綠資產：${(t.greenHouse||0)+(t.greenStock||0)} 張</span></button>`).join('')}
+          </div>
+        `);
+        return;
+      }
+
+      if(id === 'subsidy') return perform(p, ()=>{
+        if(p.policy < 2){ toast('補助需要 2 點政策點數'); return false; }
+        if(!spend(p, 300)) return false;
+        p.policy -= 2;
+        const poorest = state.players.filter(q => q.id !== 'gov').sort((a,b) => a.cash - b.cash)[0];
+        if(poorest) poorest.cash += 300;
+        p.resentment = Math.max(0, p.resentment - 10);
+      }, '消耗 2 點政策並自費 300 萬【補助弱勢】，現金已轉交給全場現金最少的玩家，民怨 -10。');
+
+      if(id === 'bailout') return perform(p, ()=>{
+        if(p.hidden.ultUsed){ toast('本局大絕招已使用過'); return false; }
+        p.hidden.ultUsed = true;
+        p.hidden.bailout = true;
+        state.players.forEach(q => q.cash += 500);
+        state.gri = Math.max(0, state.gri - 3);
+        p.resentment += 50;
+      }, '發動明牌大絕【國家救市】！全場現金 +500 萬、GRI -3（民怨 +50）。');
+
+      if(id === 'order') return perform(p, ()=>{
+        if(p.hidden.trumpUsed){ toast('本局反轉底牌已使用過'); return false; }
+        if(!pendingEvent){ toast('目前沒有可作廢的市場事件'); return false; }
+        p.hidden.trumpUsed = true;
+        const cancelledName = pendingEvent.name;
+        pendingEvent = null;
+        state.turnEvent = 'cancelled';
+      }, '翻開反轉底牌【緊急行政命令】，直接作廢本回合市場事件！');
+
+      // 6. 交易員
+      if(id === 'leverage') return perform(p, ()=>{
+        if(p.credit < 20){ toast('信用不足 20 分，無法開槓桿'); return false; }
+        const maxDebt = debtCeiling(p);
+        if(p.debt + state.stockPrice > maxDebt){ toast('超過負債上限'); return false; }
+        p.credit -= 20;
+        p.greenStock = (p.greenStock||0) + 1;
+        p.debt += state.stockPrice;
+        p.foam = (p.foam||0) + 1;
+        if(p.foam % 2 === 0) state.gri = Math.min(20, state.gri + 1);
+      }, `發動【槓桿做多】借款買股（信用 -20，累積泡沫 ${p.foam+1} 次）。`);
+
+      if(id === 'cds') return perform(p, ()=>{
+        if(!spend(p, 200)) return false;
+        p.cds++;
+      }, '買入 1 份【CDS 做空避險合約】，支付 200 萬（崩盤時每份理賠 300 萬）。');
+
+      if(id === 'predict') return perform(p, ()=>{
+        if(p.hidden.ultUsed){ toast('本局大絕招已使用過'); return false; }
+        const n = (p.greenStock||0) + (p.brownStock||0);
+        if(!n){ toast('目前手中沒有股票可變現'); return false; }
+        p.cash += n * state.stockPrice;
+        p.greenStock = 0; p.brownStock = 0; p.fakeGreenStock = 0;
+        p.hidden.ultUsed = true;
+      }, '發動明牌大絕【黑天鵝預判】，所有股票以 100% 當前市價瞬間變現！');
+
+      if(id === 'bearKing') return perform(p, ()=>{
+        if(p.hidden.trumpUsed){ toast('本局反轉底牌已使用過'); return false; }
+        if(!p.cds){ toast('須持有至少 1 份 CDS 才能翻倍'); return false; }
+        p.hidden.trumpUsed = true;
+        p.hidden.bearKing = true;
+        p.cds *= 2;
+      }, '翻開反轉底牌【空頭之王】，手中 CDS 做空部位瞬間翻倍！');
+
+      // 7. 銀行家
+      if(id === 'lend'){
+        if(!actionGuard(p)) return;
+        if(p.cash < 500){ toast('銀行現金不足 500 萬，無法放款'); return false; }
+        const candidates = state.players.filter(q => q.id !== 'bank' && (q.credit === undefined || q.credit > 0) && q.debt + 500 <= debtCeiling(q));
+        openModal(`
+          <h2>🤝 銀行家【商業放款】選擇借款人</h2>
+          <p style="color:var(--muted)">放款 500 萬給指定玩家（每回合收取 15% 利息 = 75 萬）。若對方被查出洗綠造假，銀行將連坐扣除 30 點信用！</p>
+          <div class="target-list">
+            ${candidates.map(t => `<button class="target-btn" data-lend-target="${t.id}"><span>${t.icon} ${t.name}</span><span>現金 ${money(t.cash)}｜信用 ${t.credit ?? '無'}</span></button>`).join('')}
+          </div>
+        `);
+        return;
+      }
+
+      if(id === 'issueCDO') return perform(p, ()=>{
+        if(state.gri < 5){ toast('需 GRI 達 5 級以上才能包裝發行 CDO'); return false; }
+        const gain = p.hidden.doubleCDO ? 1000 : 500;
+        p.cash += gain;
+        state.gri = Math.min(20, state.gri + 2);
+        p.hidden.doubleCDO = false;
+      }, '發行【CDO 債務擔保證券】，取得融資現金並推升 GRI +2。');
+
+      if(id === 'tooBig') return perform(p, ()=>{
+        if(p.hidden.ultUsed){ toast('本局大絕招已使用過'); return false; }
+        if(p.cash >= 1000){ toast('須在現金低於 1000 萬危機邊緣才能要求紓困'); return false; }
+        p.cash += 1000;
+        p.hidden.ultUsed = true;
+      }, '發動明牌大絕【大到不能倒】，強迫央行發放 1000 萬緊急紓困金！');
+
+      if(id === 'seize') return perform(p, ()=>{
+        if(p.hidden.trumpUsed){ toast('本局反轉底牌已使用過'); return false; }
+        const target = state.players.filter(q => q.id !== 'bank' && q.debt > 0).sort((a,b) => b.debt - a.debt)[0];
+        if(!target){ toast('目前沒有負債玩家可供沒收抵押品'); return false; }
+        p.hidden.trumpUsed = true;
+        if((target.greenHouse||0) + (target.brownHouse||0) > 0){
+          if(target.brownHouse > 0) target.brownHouse--; else target.greenHouse--;
+          p.greenHouse = (p.greenHouse||0) + 1;
+          target.debt = Math.max(0, target.debt - state.housePrice);
+        } else {
+          const n = Math.min(target.debt, 500);
+          target.debt -= n;
+          p.cash += n;
+        }
+      }, '翻開反轉底牌【抵押品沒收】，直接扣押最大債務人的核心抵押資產！');
+    }
+
+    // 處理彈窗內的指定目標行動（查水表、銀行放款）
+    document.addEventListener('click', e => {
+      const inspectBtn = e.target.closest('[data-inspect-target]');
+      if(inspectBtn){
+        const target = player(inspectBtn.dataset.inspectTarget);
+        const gov = player('gov');
+        closeModal();
+        perform(gov, ()=>{
+          gov.policy -= 3;
+          const fakeTotal = (target.fakeGreenHouse||0) + (target.fakeGreenStock||0);
+          if(fakeTotal > 0){
+            // 抓到洗綠造假！
+            target.brownHouse = (target.brownHouse||0) + (target.fakeGreenHouse||0);
+            target.greenHouse = Math.max(0, (target.greenHouse||0) - (target.fakeGreenHouse||0));
+            target.fakeGreenHouse = 0;
+
+            target.brownStock = (target.brownStock||0) + (target.fakeGreenStock||0);
+            target.greenStock = Math.max(0, (target.greenStock||0) - (target.fakeGreenStock||0));
+            target.fakeGreenStock = 0;
+
+            const fine = Math.min(600, target.cash);
+            target.cash -= fine;
+            gov.cash += fine;
+            if(target.credit !== undefined) target.credit = 0;
+            if(target.bankDebt > 0){
+              const bank = player('bank');
+              bank.credit = Math.max(0, bank.credit - 30);
+              log('⚠️ 銀行家因放款給洗綠造假企業，遭到監管連坐扣除 30 點信用！');
+            }
+            log(`🎯 【查水表大成功】抓獲 ${target.name} 進行數位洗綠！所有假綠資產打回棕色、沒收 ${money(fine)} 罰款歸國庫，信用歸零！`);
+          } else {
+            // 查錯人！
+            const comp = Math.min(300, gov.cash);
+            gov.cash -= comp;
+            target.cash += comp;
+            gov.resentment += 30;
+            log(`❌ 【查水表烏龍】${target.name} 並無洗綠造假！政府官員賠償名譽損失 ${money(comp)}，民怨 +30！`);
+          }
+        }, `對 ${target.name} 發動【金融監管・查水表】。`);
+      }
+
+      const lendBtn = e.target.closest('[data-lend-target]');
+      if(lendBtn){
+        const target = player(lendBtn.dataset.lendTarget);
+        const bank = player('bank');
+        closeModal();
+        perform(bank, ()=>{
+          if(bank.cash < 500) return false;
+          if(target.debt + 500 > debtCeiling(target)){ toast('該玩家已達負債上限，無法再放款'); return false; }
+          bank.cash -= 500;
+          target.cash += 500;
+          target.debt += 500;
+          target.bankDebt = (target.bankDebt||0) + 500;
+        }, `向 ${target.name} 放款 500 萬（利率 15%）。`);
+      }
+    });
+
+    // --- 中央戰情室流程控制 ---
+    function drawEvent(){
+      if(state.ended || state.crashed) return;
+      if(pendingEvent && !state.turnEvent){ toast('請先套用目前事件卡效果'); return; }
+      snapshot();
+      if(!eventDeck.length) eventDeck = buildDeckForPhase(currentLevel, state.round);
+      pendingEvent = eventDeck.shift();
+      log(`🃏 翻開本回合市場事件【${pendingEvent.name}】：${pendingEvent.desc}`);
+      broadcastSync();
+      render();
+    }
+
+    function peekEvent(){
+      if(activeView !== 'trader'){ toast('只有【交易員】本人才能發動被動【市場嗅覺】偷看下張事件！'); return; }
+      if(!eventDeck.length) eventDeck = buildDeckForPhase(currentLevel, state.round);
+      const next = eventDeck[0];
+      openModal(`
+        <h2>👁️ 交易員專屬情報：【市場嗅覺】</h2>
+        <span class="badge warn">機密情報・僅交易員可見</span>
+        <h3 style="margin:12px 0 6px">${next.name}（${next.phase}）</h3>
+        <p>${next.desc}</p>
+        <p style="font-size:12px;color:var(--muted)">這是事件牌庫頂端真正的下一張事件卡，關閉視窗後即隱藏。</p>
+      `);
+    }
+
+    function applyEvent(){
+      if(!pendingEvent || state.turnEvent === pendingEvent.id) return;
+      snapshot();
+      const e = pendingEvent;
+      state.turnEvent = e.id;
+      const ps = state.players;
+
+      if(e.id === 'gift'){ state.housePrice += 100; state.gri = Math.min(20, state.gri + 1); state.interestHalf = true; }
+      if(e.id === 'cdo'){ const b = player('bank'); if(b) b.hidden.doubleCDO = true; state.subprime = true; }
+      if(e.id === 'esg'){
+        ps.forEach(p => {
+          const green = (p.greenHouse||0) + (p.greenStock||0);
+          const brown = (p.brownHouse||0) + (p.brownStock||0);
+          p.cash += green * 100;
+          p.cash = Math.max(0, p.cash - brown * 50);
+        });
+      }
+      if(e.id === 'hotmoney'){ state.housePrice += 100; state.noMaintenance = true; }
+      if(e.id === 'fed'){
+        state.interestDouble = true;
+        state.housePrice = Math.max(0, state.housePrice - 100);
+        state.stockPrice = Math.max(0, state.stockPrice - 100);
+        if(state.rateCutUsed) state.gri = Math.min(20, state.gri + 2);
+      }
+      if(e.id === 'muddy'){ const g = player('gov'); if(g) g.policy += 2; }
+      if(e.id === 'raw'){ state.middleHalf = true; }
+      if(e.id === 'subprime'){
+        ps.forEach(p => {
+          if(p.debt > 0){
+            const pay = Math.min(200, p.debt);
+            if(p.cash >= pay){ p.cash -= pay; p.debt -= pay; }
+            else if(p.credit !== undefined){ p.credit = Math.max(0, p.credit - 15); }
+          }
+        });
+      }
+      if(e.id === 'lehman'){
+        log('💥 雷曼時刻觸發，立即引爆金融海嘯！');
+        triggerCrash(true);
+        return;
+      }
+      if(e.id === 'dotcom'){ state.stockPrice = 0; }
+      if(e.id === 'flash'){
+        ps.forEach(p => {
+          const n = (p.greenStock||0) + (p.brownStock||0);
+          p.cash += Math.round(n * state.stockPrice * 0.1);
+          p.greenStock = 0; p.brownStock = 0; p.fakeGreenStock = 0;
+        });
+        state.stockPrice = Math.round(state.stockPrice * 0.1);
+      }
+      if(e.id === 'run'){
+        const b = player('bank');
+        if(b && b.cash < 1000){
+          b.credit = 0; b.greenStock = 0; b.brownStock = 0;
+          log('🚨 銀行家準備金低於 1000 萬遭遇擠兌！信用歸零且股票遭到沒收！');
+        }
+      }
+      log(`✅ 已套用市場事件【${e.name}】。`);
+      broadcastSync();
+      render();
+    }
+
+    function settle(){
+      if(state.ended || state.crashed || state.settled){
+        toast(state.settled ? '本回合已完成階段一結算' : '目前無法結算');
+        return;
+      }
+      snapshot();
+      state.settled = true;
+      let interestPool = 0;
+      let debtorCount = 0;
+
+      state.players.forEach(p => {
+        // 中產薪水
+        if(p.id === 'middle'){
+          p.cash += state.middleHalf ? 100 : 200;
+          state.middleHalf = false;
+        }
+        // 中產定存到期
+        if(p.id === 'middle' && p.hidden.deposited && p.hidden.depositRound < state.round){
+          p.cash += 600;
+          p.hidden.deposited = false;
+          log('🐷 中產家庭定存到期，領回本利和 600 萬。');
+        }
+        // 房產收租與維護費
+        const houses = (p.greenHouse||0) + (p.brownHouse||0);
+        if(houses > 0){
+          p.cash += houses * 100;
+          if(!state.noMaintenance){
+            const maint = houses * (state.gri >= 15 ? 100 : 50);
+            p.cash = Math.max(0, p.cash - maint);
+          }
+        }
+        // 政府抽稅與政策點數
+        if(p.id === 'gov'){
+          p.policy += 2;
+          state.players.forEach(q => {
+            if(q.id !== 'gov'){
+              const tax = Math.min(50, q.cash);
+              q.cash -= tax;
+              p.cash += tax;
+            }
+          });
+          p.resentment += 5;
+          checkGovResentment(p);
+        }
+        // 詐騙集團灰色收入
+        if(p.id === 'scam'){
+          p.blackMoney += 300;
+          p.risk += 10;
+          checkScamRisk(p);
+        }
+        // 債務利息結算
+        if(p.debt > 0 && p.credit !== undefined){
+          debtorCount++;
+          let rate = creditRate(p);
+          let interest = Math.round(p.debt * rate);
+          if(state.interestHalf) interest = Math.round(interest * 0.5);
+          if(state.interestDouble) interest *= 2;
+          if(p.cash >= interest){
+            p.cash -= interest;
+            interestPool += interest;
+            p.interestStreak++;
+            if(p.interestStreak >= 2){
+              p.credit = Math.min(100, p.credit + 10);
+              p.interestStreak = 0;
+            }
+          } else {
+            p.interestStreak = 0;
+            p.credit = Math.max(0, p.credit - 10);
+            log(`⚠️ ${p.name} 無法全額繳交利息 ${money(interest)}，信用評等下降 10 分！`);
+          }
+        }
+      });
+
+      // 銀行營運費與巴塞爾協定準備金檢查
+      const bank = player('bank');
+      if(bank){
+        bank.cash = Math.max(0, bank.cash - 200);
+        bank.cash += debtorCount === 0 ? 100 : interestPool;
+        checkBankReserve(bank);
+      }
+
+      state.noMaintenance = false;
+      state.interestHalf = false;
+      state.interestDouble = false;
+      log(`💰 階段一全場自動收付結算完成（銀行實收利息 ${money(interestPool)}）。`);
+      broadcastSync();
+      render();
+      toast('階段一收付結算完成');
+    }
+
+    function advance(){
+      if(state.ended || state.crashed) return;
+      if(!state.settled){ toast('請先執行階段一全場收付結算'); return; }
+      if(state.round >= 12){
+        snapshot();
+        state.ended = true;
+        log('🏁 12 回合全部完成，進入終局淨值結算！');
+        broadcastSync();
+        render();
+        openRanking(false);
+        return;
+      }
+      snapshot();
+      const prevPhase = phase();
+      state.round++;
+      if(phase() !== prevPhase) eventDeck = buildDeckForPhase(currentLevel, state.round);
+      state.gri = Math.min(20, state.gri + 1);
+      state.turnEvent = null;
+      pendingEvent = null;
+      state.settled = false;
+      state.players.forEach(p => { p.mainUsed = false; p.freeUsed = false; });
+      log(`⏭️ 進入 R${state.round}（${phase()}）：GRI +1，目前 ${state.gri} / 20。`);
+
+      if(currentLevel >= 4 && state.gri >= 20){
+        triggerCrash(true);
+        return;
+      }
+      broadcastSync();
+      render();
+    }
+
+    function triggerCrash(auto=false){
+      if(currentLevel < 4){ toast('GRI 崩盤機制僅在 Lv.4 大四局解鎖'); return; }
+      if(state.crashed) return;
+      snapshot();
+      state.crashed = true;
+      const gov = player('gov');
+      const saved = gov && gov.hidden.bailout;
+
+      state.players.forEach(p => {
+        if(!saved && p.cash > 500){
+          p.cash = 500 + Math.round((p.cash - 500) * 0.5);
+        }
+        if(state.subprime && p.id === 'bank') p.credit = 0;
+      });
+
+      state.housePrice = Math.round(state.housePrice * (saved ? 0.8 : 0.8));
+      state.stockPrice = Math.round(state.stockPrice * (saved ? 0.8 : 0.4));
+
+      const tr = player('trader');
+      if(tr && tr.cds > 0){
+        const pay = tr.cds * 300;
+        tr.cash += pay;
+        log(`🐻 交易員啟動 CDS 違約避險理賠，獲得 ${money(pay)}！`);
+      }
+
+      log(auto ? '💥 GRI 達到 20 級！金融海嘯正式引爆，進入崩盤後底牌窗口！' : '💥 手動引爆 GRI 20 級金融海嘯，進入崩盤後底牌窗口！');
+      broadcastSync();
+      render();
+    }
+
+    function finalizeCrash(){
+      if(activeView !== 'host'){ toast('請由中央戰情室主控台完成最終清算'); return; }
+      snapshot();
+      state.ended = true;
+      log('🏁 崩盤後抄底窗口關閉，完成最終清算！');
+      broadcastSync();
+      render();
+      openRanking(true);
+    }
+
+    function openRanking(isCrash){
+      const rows = state.players.map(p => ({ p, nw: netWorth(p) })).sort((a,b) => b.nw - a.nw);
+      openModal(`
+        <h2>🏆 終局總淨值排行榜</h2>
+        <p style="color:var(--muted)">${isCrash ? '崩盤最終清算：' : '即時淨值估值：'}合法現金 + 房產總值 + 股票總值 − 總負債（黑錢不計入）。</p>
+        <table class="rank-table">
+          <thead><tr><th>名次</th><th>角色</th><th>合法現金</th><th>總負債</th><th>最終淨值</th></tr></thead>
+          <tbody>
+            ${rows.map((r,i)=>`<tr><td>${i<3?['🥇','🥈','🥉'][i]:i+1}</td><td>${r.p.icon} ${r.p.name}</td><td>${money(r.p.cash)}</td><td>${money(r.p.debt)}</td><td><b>${money(r.nw)}</b></td></tr>`).join('')}
+          </tbody>
+        </table>
+      `);
+    }
+
+    function openModal(html){ $('#modalContent').innerHTML=html; $('#modalOverlay').classList.add('show'); }
+    function closeModal(){ $('#modalOverlay').classList.remove('show'); }
+
+    // 切換視角時的隱私防窺確認幕
+    function switchViewWithPrivacy(targetView){
+      if(targetView === null || targetView === 'host'){
+        activeView = targetView;
+        render();
+        return;
+      }
+      const r = player(targetView);
+      openModal(`
+        <div class="privacy-box">
+          <div class="p-icon">${r.icon}</div>
+          <h2>即將進入【${r.name}】獨立操作畫面</h2>
+          <p style="color:var(--muted)">畫面將顯示該角色的秘密暗牌、黑錢、洗綠與 CDS 部位。<br>請確認目前操作設備的是<b>【${r.name}】本人</b>！</p>
+          <div style="margin-top:18px;display:flex;justify-content:center;gap:10px">
+            <button class="big-btn blue" style="width:auto;text-align:center" id="confirmPrivacyBtn">✅ 我是${r.name}本人，進入操作</button>
+          </div>
+        </div>
+      `);
+      $('#confirmPrivacyBtn').onclick = () => {
+        activeView = targetView;
+        closeModal();
+        render();
+      };
+    }
+
+    // --- 渲染邏輯 ---
+    function renderLobby(){
+      $('#lobbyView').style.display = 'block';
+      $('#gameLayout').style.display = 'none';
+      $('#lobbyLevel').value = String(currentLevel);
+      $('#lobbyHumanCount').value = String(state.humanCount || 6);
+      $('#roleGrid').innerHTML = `
+        <button class="role-tile host-tile" data-pick-view="host">
+          <div>
+            <h3>📺 中央戰情室主控台（主持人 / 投影幕視角）</h3>
+            <p>控制市場事件翻牌、階段結算、回合推進與全場公開資產總覽（隱藏所有玩家的私密暗牌與黑錢）。</p>
+          </div>
+          <span class="pill-btn highlight">進入戰情室 →</span>
+        </button>
+        ${state.players.map(p => `
+          <button class="role-tile" data-pick-view="${p.id}" style="border-top:5px solid ${p.color}">
+            <div class="r-top">
+              <span class="r-icon">${p.icon}</span>
+              <div>
+                <h3>${p.name}</h3>
+                <span class="badge ${p.human?'safe':'dark'}">${p.human?'👤 真人':'🤖 AI 替補'}</span>
+                <span class="badge ${p.mainUsed?'warn':'safe'}">${p.mainUsed?'本回合已行動':'待行動'}</span>
+              </div>
+            </div>
+            <p class="r-desc">${p.tagline}</p>
+            <div class="r-foot">
+              <span>公開現金 ${money(p.cash)}</span>
+              <span>進入獨立操作 →</span>
+            </div>
+          </button>
+        `).join('')}
+      `;
+    }
+
+    function renderRivalsBar(myId){
+      const rivals = state.players.filter(p => p.id !== myId);
+      return `
+        <div class="rivals-bar">
+          ${rivals.map(r => `
+            <div class="rival-mini ${r.mainUsed?'done':''}">
+              <div class="rm-head">
+                <span>${r.icon} ${r.name}</span>
+                <span>${r.mainUsed?'✅已動':'⏳待命'}</span>
+              </div>
+              <div class="rm-stat">
+                公開現金：<b>${money(r.cash)}</b><br>
+                負債：${money(r.debt)}｜信用：${r.credit ?? '無'}<br>
+                房 ${(r.greenHouse||0)+(r.brownHouse||0)} 棟｜股 ${(r.greenStock||0)+(r.brownStock||0)} 張
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      `;
+    }
+
+    function actionBtn(id, title, sub, cls='', disabled=false){
+      const lock = !unlocked(id);
+      return `<button class="act-btn ${cls}" data-action="${id}" ${disabled||lock?'disabled':''}>
+        <span>${title}${lock?` 🔒(Lv.${requiredLevel(id)})`:''}</span>
+        <small>${sub}</small>
+      </button>`;
+    }
+
+    function renderSoloPlayer(p){
+      const houses = (p.greenHouse||0) + (p.brownHouse||0);
+      const stocks = (p.greenStock||0) + (p.brownStock||0);
+      const ultDone = p.hidden.ultUsed;
+      const trumpDone = p.hidden.trumpUsed;
+
+      let secretMetrics = '';
+      if(p.id === 'scam'){
+        secretMetrics += `<div class="metric-box secret"><label>🔒 私密黑錢（不計淨值）</label><strong>${money(p.blackMoney)}</strong></div>`;
+        secretMetrics += `<div class="metric-box secret"><label>🔒 假綠洗綠數量</label><strong>房 ${p.fakeGreenHouse||0} / 股 ${p.fakeGreenStock||0}</strong></div>`;
+      }
+      if(p.id === 'trader' || currentLevel >= 3){
+        secretMetrics += `<div class="metric-box secret"><label>🔒 私密 CDS 做空合約</label><strong>${p.cds} 份</strong></div>`;
+      }
+      if(p.id === 'gov'){
+        secretMetrics += `<div class="metric-box"><label>📜 政策點數</label><strong>${p.policy} 點</strong></div>`;
+      }
+      if(p.insurance > 0){
+        secretMetrics += `<div class="metric-box"><label>🛡️ 持有保險卡</label><strong>${p.insurance} 張</strong></div>`;
+      }
+
+      let meterHtml = '';
+      if(p.credit !== undefined){
+        meterHtml += `<div class="meter-box">
+          <div class="meter-row"><span>穆迪信用評等</span><div class="progress"><i style="width:${p.credit}%;background:${p.credit<60?'#b93137':'#138a59'}"></i></div><span>${p.credit} / 100</span></div>
+          <div class="thresholds"><span>0 禁借破產</span><span>59 垃圾級高利貸警戒線</span><span>80 優良低息</span></div>
+        </div>`;
+      }
+      if(p.risk !== undefined){
+        meterHtml += `<div class="meter-box">
+          <div class="meter-row"><span>🔒 專案小組查緝風險值</span><div class="progress"><i style="width:${Math.min(100,p.risk)}%;background:#b93137"></i></div><span>${p.risk} / 100</span></div>
+          <div class="thresholds"><span>0 安全</span><span>70 高度警戒</span><span>100 立即查緝抄家</span></div>
+        </div>`;
+      }
+      if(p.resentment !== undefined){
+        meterHtml += `<div class="meter-box">
+          <div class="meter-row"><span>全國街頭民怨值</span><div class="progress"><i style="width:${Math.min(100,p.resentment)}%;background:#c65b13"></i></div><span>${p.resentment} / 100</span></div>
+          <div class="thresholds"><span>0 平穩</span><span>60 抗議升溫</span><span>100 暴動停擺罰款</span></div>
+        </div>`;
+      }
+
+      // 角色專屬主動與終極技能
+      let specialBtns = '';
+      let ultimateBtns = '';
+      if(p.id === 'tycoon'){
+        specialBtns = `
+          ${actionBtn('mortgage','🏦 強制換金','抵押 1 房取回 250 萬現金','special')}
+          ${actionBtn('fireSale','🏚️ 江湖救急','緊急拋售 1 房取回 400 萬','special')}
+        `;
+        ultimateBtns = `
+          ${actionBtn('monopoly',`👑 明牌大絕：地產壟斷 ${ultDone?'(已使用)':''}`,'持有 ≥6 房時向全場對手各收 500 萬','ultimate',ultDone)}
+          ${actionBtn('halfHouse',`⚡ 反轉底牌：崩盤入手 ${trumpDone?'(已使用)':''}`,'崩盤後翻開，以 50% 半價抄底買房','trump',trumpDone)}
+        `;
+      } else if(p.id === 'middle'){
+        specialBtns = `
+          ${actionBtn('fixedDeposit','🐷 家庭儲蓄','定存 500 萬，下回合結算領回 600 萬','special')}
+        `;
+        ultimateBtns = `
+          ${actionBtn('awakening',`🔥 明牌大絕：中產覺醒 ${ultDone?'(已使用)':''}`,'現金 <100 萬時發動，領取 300 萬補助','ultimate',ultDone)}
+          ${actionBtn('postCrash',`⚡ 反轉底牌：危機翻身 ${trumpDone?'(已使用)':''}`,'崩盤後翻開，以 7 折優惠買入房產','trump',trumpDone)}
+        `;
+      } else if(p.id === 'scam'){
+        specialBtns = `
+          ${actionBtn('launder','🧼 資金漂白','200 萬黑錢 1:1 轉為合法現金','special')}
+          ${actionBtn('washGreen','🌿 自由動作：數位洗綠','棕色資產偽裝成假綠色（風險+10）','free')}
+          ${actionBtn('manipulate','📈 市場操弄','獲利 200 萬並拉抬市價（風險+20）','special')}
+          ${actionBtn('bribe','💼 自由動作：賄賂疏通','花 200 萬合法現金，風險值 -10','free')}
+        `;
+        ultimateBtns = `
+          ${actionBtn('escape',`🔥 明牌大絕：金蟬脫殼 ${ultDone?'(已使用)':''}`,'風險≥80且黑錢≥1000萬，銷毀黑錢降風險至50','ultimate',ultDone)}
+          ${actionBtn('whiteGlove',`⚡ 反轉底牌：白手套擋刀 ${trumpDone?'(已使用)':''}`,'切割罪責使風險值立即下降 30','trump',trumpDone)}
+        `;
+      } else if(p.id === 'gov'){
+        specialBtns = `
+          ${actionBtn('rateCut','📉 宏觀調控：降息','耗 2 政策｜資產+100萬、GRI+1、民怨+20','special')}
+          ${actionBtn('rateHike','📈 宏觀調控：升息','耗 2 政策｜資產-100萬、GRI-1、民怨+20','special')}
+          ${actionBtn('inspect','🔍 金融監管：查水表','耗 3 政策｜指定對象稽查假綠造假','special')}
+          ${actionBtn('subsidy','🤝 自費補助弱勢','耗 2 政策+300萬｜發給最窮玩家，民怨-10','special')}
+        `;
+        ultimateBtns = `
+          ${actionBtn('bailout',`🔥 明牌大絕：國家救市 ${ultDone?'(已使用)':''}`,'全場現金 +500 萬、GRI -3（民怨+50）','ultimate',ultDone)}
+          ${actionBtn('order',`⚡ 反轉底牌：緊急行政命令 ${trumpDone?'(已使用)':''}`,'直接作廢本回合剛翻出的市場事件','trump',trumpDone)}
+        `;
+      } else if(p.id === 'trader'){
+        specialBtns = `
+          ${actionBtn('peekEvent','👁️ 被動情報：市場嗅覺','偷看事件牌庫頂端的真實下一張事件','free')}
+          ${actionBtn('leverage','🚀 槓桿做多買股','借款買 1 股｜信用-20、每2泡沫GRI+1','special')}
+          ${actionBtn('cds','🐻 買入 CDS 做空合約','支付 200 萬｜崩盤時每份理賠 300 萬','special')}
+        `;
+        ultimateBtns = `
+          ${actionBtn('predict',`🔥 明牌大絕：黑天鵝預判 ${ultDone?'(已使用)':''}`,'所有股票以 100% 當前市價瞬間變現','ultimate',ultDone)}
+          ${actionBtn('bearKing',`⚡ 反轉底牌：空頭之王 ${trumpDone?'(已使用)':''}`,'使手中持有的 CDS 做空部位翻倍','trump',trumpDone)}
+        `;
+      } else if(p.id === 'bank'){
+        specialBtns = `
+          ${actionBtn('lend','🤝 商業放款','借出 500 萬給指定玩家（年息 15%）','special')}
+          ${actionBtn('issueCDO','📦 發行 CDO 證券化','GRI≥5 可發動｜融資 +500 萬、GRI +2','special')}
+        `;
+        ultimateBtns = `
+          ${actionBtn('tooBig',`🔥 明牌大絕：大到不能倒 ${ultDone?'(已使用)':''}`,'現金 <1000 萬時強制領取 1000 萬紓困金','ultimate',ultDone)}
+          ${actionBtn('seize',`⚡ 反轉底牌：抵押品沒收 ${trumpDone?'(已使用)':''}`,'直接扣押最大債務人的核心抵押資產','trump',trumpDone)}
+        `;
+      }
+
+      return `
+        <div style="margin-bottom:8px;font-size:12px;font-weight:800;color:var(--muted)">👀 其他五位對手公開市場動態（秘密暗牌與黑錢已隔離隱藏）</div>
+        ${renderRivalsBar(p.id)}
+        <div class="card solo-panel" style="border-top-color:${p.color}">
+          <div class="solo-header">
+            <div class="solo-title">
+              <span class="big-icon">${p.icon}</span>
+              <div>
+                <h2>${p.name}・專屬操作終端</h2>
+                <p>${p.tagline}</p>
+              </div>
+            </div>
+            <div style="text-align:right">
+              <span class="badge ${p.mainUsed?'danger':'safe'}">${p.mainUsed?'🔒 本回合主要行動已用':'🔓 本回合主要行動可用'}</span>
+              <div style="font-size:12px;color:var(--muted);margin-top:4px">目前總淨值：<b>${money(netWorth(p))}</b></div>
+            </div>
+          </div>
+
+          <div class="metrics-grid">
+            <div class="metric-box"><label>合法現金</label><strong style="color:${p.cash<100?'var(--red)':'var(--ink)'}">${money(p.cash)}</strong></div>
+            <div class="metric-box"><label>總負債（上限 2 倍資產）</label><strong style="color:${p.debt>0?'var(--red)':'var(--ink)'}">${money(p.debt)}</strong></div>
+            <div class="metric-box"><label>持有房產（🟢綠 / 🟤棕）</label><strong>${houses} 棟 <small style="font-size:12px">(${p.greenHouse||0}/${p.brownHouse||0})</small></strong></div>
+            <div class="metric-box"><label>持有股票（🟢綠 / 🟤棕）</label><strong>${stocks} 張 <small style="font-size:12px">(${p.greenStock||0}/${p.brownStock||0})</small></strong></div>
+            ${secretMetrics}
+          </div>
+
+          ${meterHtml}
+
+          <div class="action-group">
+            <h4>📦 通用市場交易與借貸（佔用 1 次主要行動；使用保險不佔行動）</h4>
+            <div class="btn-grid">
+              ${actionBtn('buyHouse','＋ 買入房產',`市價 ${money(state.housePrice)}｜抗跌避險資產`)}
+              ${actionBtn('sellHouse','－ 賣出房產',`按當前市價 ${money(state.housePrice)} 變現`)}
+              ${actionBtn('buyStock','＋ 買入股票',`市價 ${money(state.stockPrice)}｜高波動資產`)}
+              ${actionBtn('sellStock','－ 賣出股票',`按當前市價 ${money(state.stockPrice)} 變現`)}
+              ${actionBtn('buyInsurance','🛡️ 購買保險卡','花費 50 萬｜危急時可理賠 300 萬')}
+              ${actionBtn('useInsurance','💊 啟動保險理賠','消耗 1 張保險卡，立即獲得 300 萬','free',p.insurance<=0)}
+              ${actionBtn('borrow','💸 向系統借款','借入 500 萬現金（受信用與負債上限約束）')}
+              ${actionBtn('repay','💵 償還債務','優先清償現有債務本金')}
+            </div>
+          </div>
+
+          <div class="action-group">
+            <h4>⚔️ ${p.name}・專屬陣營技能</h4>
+            <div class="btn-grid">${specialBtns}</div>
+          </div>
+
+          <div class="action-group">
+            <h4>🃏 終極王牌（明牌大絕招 ＆ 私密反轉底牌・每局各限用 1 次）</h4>
+            <div class="btn-grid">${ultimateBtns}</div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderHostConsole(){
+      return `
+        <div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:8px">
+            <h2 style="margin:0;font-size:18px">📺 中央戰情室主控台（公開大螢幕）</h2>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              <label style="display:flex;align-items:center;gap:5px;background:#f8fafc;border:1px solid var(--line);border-radius:8px;padding:5px 8px;color:var(--ink);font-size:12px;font-weight:800">真人
+                <select id="hostHumanCount" style="padding:3px;border:1px solid #cbd5e1;border-radius:5px"><option value="4" ${state.humanCount===4?'selected':''}>4 人</option><option value="5" ${state.humanCount===5?'selected':''}>5 人</option><option value="6" ${state.humanCount!==4&&state.humanCount!==5?'selected':''}>6 人</option></select>
+              </label>
+              ${[1,2,3,4].map(lv => `<button class="pill-btn ${currentLevel===lv?'highlight':''}" data-set-lv="${lv}">Lv.${lv}</button>`).join('')}
+                <button class="pill-btn" id="hostRandomAIBtn">🎲 隨機 AI 補位</button>
+                <button class="pill-btn" id="hostRunAIBtn">🤖 執行所有 AI</button>
+            </div>
+          </div>
+          <div class="event-box">
+            ${pendingEvent ? `
+              <div class="event-card">
+                <span class="badge warn">${pendingEvent.phase}・本回合市場事件</span>
+                <h3>${pendingEvent.name}</h3>
+                <p>${pendingEvent.desc}</p>
+              </div>
+            ` : `
+              <div class="event-card pending">
+                <div><strong style="font-size:36px">🃏</strong><div>等待主持人翻開本回合市場事件卡</div></div>
+              </div>
+            `}
+            <div class="event-actions">
+              <button class="big-btn blue" id="drawEventBtn">🃏 1. 翻開本回合市場事件卡</button>
+              <button class="big-btn green" id="applyEventBtn" ${!pendingEvent||state.turnEvent===pendingEvent.id?'disabled':''}>✅ 2. 套用事件卡效果</button>
+              <button class="big-btn green" id="settleBtn" ${state.settled?'disabled':''}>💰 3. 執行全場自動收付結算</button>
+              <button class="big-btn blue" id="advanceBtn">⏭️ 4. 進入下一回合（GRI +1）</button>
+            </div>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px">
+            <button class="big-btn" id="rankingBtn">🏆 查看即時總淨值排行榜</button>
+            <button class="big-btn red" id="crashBtn" ${currentLevel<4||state.crashed?'disabled':''}>💥 手動觸發 GRI 20 級金融海嘯</button>
+          </div>
+
+          <h3 style="margin:20px 0 8px;font-size:16px">👥 全場六大陣營公開資產總覽（秘密暗牌與黑錢已自動遮蔽）</h3>
+          <div class="host-players">
+            ${state.players.map(p => `
+              <div class="host-pcard" style="border-top:4px solid ${p.color}">
+                <h4><span>${p.icon} ${p.name} <small style="font-weight:700;color:var(--muted)">${p.human?'👤 真人':'🤖 AI'}</small></span><span class="badge ${p.mainUsed?'safe':'warn'}">${p.mainUsed?'已行動':'待行動'}</span></h4>
+                <div style="font-size:12px;line-height:1.6">
+                  公開現金：<b>${money(p.cash)}</b><br>
+                  總負債：<b>${money(p.debt)}</b>｜信用：<b>${p.credit ?? '無'}</b><br>
+                  房產：${(p.greenHouse||0)+(p.brownHouse||0)} 棟｜股票：${(p.greenStock||0)+(p.brownStock||0)} 張<br>
+                  大絕招：${p.hidden.ultUsed?'已發動':'未發動'}｜底牌：${p.hidden.trumpUsed?'已翻開':'蓋牌中'}
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    function render(){
+      $('#roundStat').textContent = `R${state.round} / 12 (Lv.${currentLevel})`;
+      $('#griStat').textContent = `${state.gri} / 20`;
+      $('#griBar').style.width = `${Math.min(100, state.gri / 20 * 100)}%`;
+      $('#housePrice').textContent = money(state.housePrice);
+      $('#stockPrice').textContent = money(state.stockPrice);
+      $('#marketState').innerHTML = state.crashed
+        ? '<span class="badge danger">💥 金融海嘯崩盤中</span>'
+        : state.subprime ? '<span class="badge warn">⚠️ 次貸潛伏</span>' : '<span class="badge safe">✅ 正常交易</span>';
+      $('#roundBadge').textContent = state.ended ? '🏁 本局已結束' : `● R${state.round} ${phase()}`;
+
+      $('#crashBanner').classList.toggle('show', state.crashed && !state.ended);
+
+      if(!activeView){
+        $('#viewSubtitle').textContent = '請選擇你的專屬操作視角（支援六人各自獨立操作）';
+        renderLobby();
+        return;
+      }
+
+      $('#lobbyView').style.display = 'none';
+      $('#gameLayout').style.display = 'grid';
+
+      if(activeView === 'host'){
+        $('#viewSubtitle').textContent = '目前視角：📺 中央戰情室主控台（公開大螢幕）';
+        $('#workspace').innerHTML = renderHostConsole();
+      } else {
+        const me = player(activeView);
+        if(!me){ activeView = null; render(); return; }
+        $('#viewSubtitle').textContent = `目前視角：${me.icon} ${me.name} 獨立操作終端（私密資訊已保護）`;
+        $('#workspace').innerHTML = renderSoloPlayer(me);
+      }
+
+      $('#log').innerHTML = state.logs.map(x => `<p><time>[R${x.r}]</time>${x.msg}</p>`).join('');
+    }
+
+    // --- 事件綁定 ---
+    $('#switchRoleBtn').onclick = () => switchViewWithPrivacy(null);
+    $('#openHostBtn').onclick = () => switchViewWithPrivacy('host');
+    $('#topRandomAIBtn').onclick = randomizeAI;
+    $('#topRunAIBtn').onclick = runAllAI;
+    $('#lobbyRandomAIBtn').onclick = randomizeAI;
+    $('#lobbyRunAIBtn').onclick = runAllAI;
+    $('#finalizeCrashBtn').onclick = finalizeCrash;
+    $('#undoBtn').onclick = restore;
+    $('#closeModal').onclick = closeModal;
+    $('#modalOverlay').onclick = e => { if(e.target.id === 'modalOverlay') closeModal(); };
+    document.addEventListener('change', e => {
+      if(e.target.id === 'hostHumanCount'){
+        $('#lobbyHumanCount').value = e.target.value;
+        randomizeAI();
+      }
+    });
+
+    $('#lobbyNewGame').onclick = () => {
+      currentLevel = Number($('#lobbyLevel').value);
+      state = baseState();
+      setRandomAI($('#lobbyHumanCount').value);
+      eventDeck = buildDeckForPhase(currentLevel, 1);
+      pendingEvent = null;
+      history = [];
+      log(`🚀 新局開始（Lv.${currentLevel}）！六大角色全數上場：${state.humanCount} 位真人、${6-state.humanCount} 位 AI。`);
+      broadcastSync();
+      render();
+      toast('新局已重置並開始');
+    };
+
+    // 多裝置手動同步碼（給不同手機/電腦傳遞戰局狀態用）
+    $('#syncModalBtn').onclick = () => {
+      const code = btoa(unescape(encodeURIComponent(JSON.stringify({ state, pendingEvent, eventDeck, currentLevel }))));
+      openModal(`
+        <h2>🔗 跨裝置戰局同步碼</h2>
+        <p style="color:var(--muted)">若你們在<b>同一台電腦／平板</b>開多個分頁，系統已自動即時同步。若使用<b>不同手機／電腦</b>，可複製下方戰局碼貼給其他裝置匯入：</p>
+        <textarea id="syncCodeBox" style="width:100%;height:90px;font-size:11px;padding:8px;border-radius:8px;border:1px solid #cbd5e1">${code}</textarea>
+        <div style="margin-top:10px;display:flex;gap:8px">
+          <button class="big-btn blue" style="width:auto" id="copySyncBtn">📋 複製目前戰局碼</button>
+          <button class="big-btn green" style="width:auto" id="importSyncBtn">📥 匯入貼上的戰局碼</button>
+        </div>
+      `);
+      $('#copySyncBtn').onclick = () => { navigator.clipboard?.writeText($('#syncCodeBox').value); toast('已複製戰局同步碼'); };
+      $('#importSyncBtn').onclick = () => {
+        try {
+          const parsed = JSON.parse(decodeURIComponent(escape(atob($('#syncCodeBox').value.trim()))));
+          state = parsed.state; pendingEvent = parsed.pendingEvent; eventDeck = parsed.eventDeck; currentLevel = parsed.currentLevel;
+          broadcastSync(); closeModal(); render(); toast('戰局已成功匯入同步！');
+        } catch(err){ toast('同步碼格式錯誤'); }
+      };
+    };
+
+    document.addEventListener('click', e => {
+      if(e.target.id === 'hostRandomAIBtn') return randomizeAI();
+      if(e.target.id === 'hostRunAIBtn') return runAllAI();
+
+      const pick = e.target.closest('[data-pick-view]');
+      if(pick){ switchViewWithPrivacy(pick.dataset.pickView); return; }
+
+      const lvBtn = e.target.closest('[data-set-lv]');
+      if(lvBtn){
+        currentLevel = Number(lvBtn.dataset.setLv);
+        state.level = currentLevel;
+        eventDeck = buildDeckForPhase(currentLevel, state.round);
+        broadcastSync(); render(); toast(`已切換至 Lv.${currentLevel}`);
+        return;
+      }
+
+      if(e.target.id === 'drawEventBtn') return drawEvent();
+      if(e.target.id === 'applyEventBtn') return applyEvent();
+      if(e.target.id === 'settleBtn') return settle();
+      if(e.target.id === 'advanceBtn') return advance();
+      if(e.target.id === 'rankingBtn') return openRanking(false);
+      if(e.target.id === 'crashBtn') return triggerCrash(false);
+
+      const actBtn = e.target.closest('[data-action]');
+      if(actBtn && activeView && activeView !== 'host'){
+        const me = player(activeView);
+        if(actBtn.dataset.action === 'peekEvent') return peekEvent();
+        handleAction(me, actBtn.dataset.action);
+      }
+    });
+
+    // 若戰情室想讓交易員偷看事件，交易員面板也可以直接按偷看
+    // 初始化載入（優先讀取本機既有戰局）
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if(saved){
+        const p = JSON.parse(saved);
+        state = p.state; pendingEvent = p.pendingEvent; eventDeck = p.eventDeck || []; currentLevel = p.currentLevel || 4;
+      }
+    } catch(e){}
+
+    if(!state){
+      state = baseState();
+      eventDeck = buildDeckForPhase(currentLevel, 1);
+      log('🌐 系統初始化完成：請六位玩家各自選擇角色視角開始遊戲。');
+      broadcastSync();
+    }
+    render();
+  })();
+  </script>
+</body>
+</html>
