@@ -185,7 +185,7 @@
         <button class="pill-btn" id="manualBtn">📖 說明書</button>
         <button class="pill-btn" id="firebaseRoomBtn">🌐 Firebase 房間</button>
         <button class="pill-btn" id="syncModalBtn">🔗 多裝置同步碼</button>
-        <span id="firebaseStatus" style="font-size:11px;color:#cbd5e1">Firebase：未連線</span>
+        <span id="firebaseStatus" data-firebase-status style="font-size:11px;color:#cbd5e1">Firebase：未連線</span>
       </div>
     </div>
     <div class="stats">
@@ -262,6 +262,7 @@
     'use strict';
     const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
     const STORAGE_KEY = 'capital_war_v4_state';
+    const ROOM_STORAGE_KEY = 'capital_war_v4_firebase_room';
     const channel = ('BroadcastChannel' in window) ? new BroadcastChannel('capital_war_v4_sync') : null;
     const DEFAULT_PUBLIC_URL = 'https://rickforgestudio.github.io/capital-meltdown/';
     const firebaseConfig = {
@@ -294,7 +295,8 @@
     }
 
     function firebaseSnapshot(){
-      return {state,pendingEvent,eventDeck,currentLevel,updatedAt:firebase.database.ServerValue.TIMESTAMP};
+      // Firebase 不接受 undefined；以 JSON 可序列化副本寫入，保留跨裝置同步的完整公開／私密資料。
+      return {state:clone(state),pendingEvent:clone(pendingEvent),eventDeck:clone(eventDeck),currentLevel,updatedAt:firebase.database.ServerValue.TIMESTAMP};
     }
 
     function firebaseWrite(){
@@ -303,8 +305,7 @@
     }
 
     function updateFirebaseStatus(){
-      const el=$('#firebaseStatus');
-      if(el) el.textContent=`Firebase：${firebaseStatus}${firebaseRoomId?`｜房間 ${firebaseRoomId}`:''}`;
+      document.querySelectorAll('[data-firebase-status]').forEach(el=>{el.textContent=`Firebase：${firebaseStatus}${firebaseRoomId?`｜房間 ${firebaseRoomId}`:''}`;});
     }
 
     function disconnectFirebaseRoom(){
@@ -317,7 +318,7 @@
       const clean=String(roomId||'').trim().toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,12);
       if(!clean){toast('請輸入 6 位房間碼');return false;}
       disconnectFirebaseRoom();
-      firebaseRoomId=clean;firebaseRoomRef=firebaseDb.ref(`rooms/${clean}`);firebaseStatus='連線中';updateFirebaseStatus();
+      firebaseRoomId=clean;try{localStorage.setItem(ROOM_STORAGE_KEY,clean);}catch(e){};if(state)state.roomId=clean;firebaseRoomRef=firebaseDb.ref(`rooms/${clean}`);firebaseStatus='連線中';updateFirebaseStatus();
       firebaseRoomUnsubscribe=snap=>{
         const remote=snap.val();
         if(!remote){
@@ -328,6 +329,7 @@
         if(remote.state){
           state=remote.state;pendingEvent=remote.pendingEvent||null;eventDeck=remote.eventDeck||[];currentLevel=state.level||remote.currentLevel||currentLevel;
           normalizeState();
+          if(state.created && activeView !== 'host' && !activeView) lobbyStage='pinLogin';
           firebaseStatus='已同步';updateFirebaseStatus();render();
         }
       };
@@ -720,8 +722,10 @@
 
     function syncUrlForCurrentState(){
       const code=encodeShortSync();
-      const base=location.origin==='null' ? location.href.split('?')[0] : `${location.origin}${location.pathname}`;
-      return {code,url:`${base}?s=${code}&nonce=${Math.floor(1000+Math.random()*9000)}`};
+      const base=DEFAULT_PUBLIC_URL;
+      const nonce=Math.floor(1000+Math.random()*9000);
+      const url=firebaseRoomId ? `${publicRoomUrl()}&nonce=${nonce}` : `${base}?s=${code}&nonce=${nonce}`;
+      return {code,url};
     }
 
     // 離線 QR Canvas 備援：內嵌 Byte mode／M 級容錯的 QR 產生器，不依賴外部套件。
@@ -1790,12 +1794,14 @@
       eventDeck = [];
       history = [];
       activeView = null;
+      disconnectFirebaseRoom();
       lobbyStage = 'entrance';
       pendingLoginRole = null;
       showAllPins = false;
       pendingLoginRole = null;
       sessionStorage.removeItem(SESSION_ROLE_KEY);
       try { localStorage.removeItem(STORAGE_KEY); } catch(e){}
+      try { localStorage.removeItem(ROOM_STORAGE_KEY); } catch(e){}
       broadcastSync();
       closeModal();
       render();
@@ -2260,7 +2266,7 @@
 
     function openFirebaseRoomModal(){
       const roomUrl=publicRoomUrl();
-      openModal(`<h2>🌐 Firebase 即時房間</h2><p style="color:var(--muted)">建立房間後，主持人與六位玩家可用同一組房間碼跨手機即時同步。房間資料會儲存在 Firebase Realtime Database。</p><p id="firebaseStatus" class="badge ${firebaseRoomId?'safe':'warn'}">Firebase：${firebaseStatus}${firebaseRoomId?`｜房間 ${firebaseRoomId}`:''}</p><div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0"><input id="firebaseRoomInput" maxlength="12" value="${firebaseRoomId}" placeholder="輸入 6 位房間碼" style="flex:1;min-width:170px;padding:10px;border:1px solid #cbd5e1;border-radius:8px;text-transform:uppercase"><button class="big-btn green" id="firebaseCreateRoomBtn" style="width:auto">➕ 建立新房間</button><button class="big-btn blue" id="firebaseJoinRoomBtn" style="width:auto">🔗 加入房間</button></div><label style="display:block;font-weight:800;margin-top:12px">公開房間網址（固定 GitHub Pages）</label><textarea id="firebaseRoomUrlBox" readonly style="width:100%;height:56px;font-size:11px;padding:8px;border-radius:8px;border:1px solid #cbd5e1">${roomUrl}</textarea><div style="display:flex;justify-content:center;background:#fff;padding:14px;border-radius:12px;border:1px solid #d7e0e8;margin-top:10px"><div id="firebaseQrBox" aria-label="Firebase 房間 QR Code"></div></div><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><button class="big-btn blue" style="width:auto" id="copyFirebaseUrlBtn">📋 複製公開網址</button><button class="pill-btn highlight" id="refreshFirebaseQrBtn">🔄 重新整理 QR</button></div><p style="font-size:12px;color:var(--muted);margin-bottom:0">玩家掃描後會自動加入此房間；若尚未建立房間，請先由主持人按「建立新房間」。</p>`);
+      openModal(`<h2>🌐 Firebase 即時房間</h2><p style="color:var(--muted)">建立房間後，主持人與六位玩家可用同一組房間碼跨手機即時同步。房間資料會儲存在 Firebase Realtime Database。</p><p id="firebaseModalStatus" data-firebase-status class="badge ${firebaseRoomId?'safe':'warn'}">Firebase：${firebaseStatus}${firebaseRoomId?`｜房間 ${firebaseRoomId}`:''}</p><div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0"><input id="firebaseRoomInput" maxlength="12" value="${firebaseRoomId}" placeholder="輸入 6 位房間碼" style="flex:1;min-width:170px;padding:10px;border:1px solid #cbd5e1;border-radius:8px;text-transform:uppercase"><button class="big-btn green" id="firebaseCreateRoomBtn" style="width:auto">➕ 建立新房間</button><button class="big-btn blue" id="firebaseJoinRoomBtn" style="width:auto">🔗 加入房間</button></div><label style="display:block;font-weight:800;margin-top:12px">公開房間網址（固定 GitHub Pages）</label><textarea id="firebaseRoomUrlBox" readonly style="width:100%;height:56px;font-size:11px;padding:8px;border-radius:8px;border:1px solid #cbd5e1">${roomUrl}</textarea><div style="display:flex;justify-content:center;background:#fff;padding:14px;border-radius:12px;border:1px solid #d7e0e8;margin-top:10px"><div id="firebaseQrBox" aria-label="Firebase 房間 QR Code"></div></div><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><button class="big-btn blue" style="width:auto" id="copyFirebaseUrlBtn">📋 複製公開網址</button><button class="pill-btn highlight" id="refreshFirebaseQrBtn">🔄 重新整理 QR</button></div><p style="font-size:12px;color:var(--muted);margin-bottom:0">玩家掃描後會自動加入此房間；若尚未建立房間，請先由主持人按「建立新房間」。</p>`);
       const refresh=()=>{const url=publicRoomUrl($('#firebaseRoomInput')?.value.trim().toUpperCase()||firebaseRoomId);$('#firebaseRoomUrlBox').value=url;renderQrCode(url,'firebaseQrBox');updateFirebaseStatus();};
       refresh();
       $('#firebaseCreateRoomBtn').onclick=()=>{if(createFirebaseRoom()){$('#firebaseRoomInput').value=firebaseRoomId;refresh();}};
@@ -2304,7 +2310,7 @@
       setRandomAI(state.humanCount);
       showAllPins=false;
       eventDeck=buildDeckForPhase(currentLevel,1);pendingEvent=null;history=[];sessionStorage.removeItem(SESSION_ROLE_KEY);activeView='host';lobbyStage='entrance';
-      log(`📺 主持人建立戰局「${state.gameName}」（Lv.${currentLevel}，${state.humanCount} 位真人）。`);broadcastSync();render();toast('戰局已建立');
+      log(`📺 主持人建立戰局「${state.gameName}」（Lv.${currentLevel}，${state.humanCount} 位真人）。`);broadcastSync();render();createFirebaseRoom();toast('戰局已建立');
     };
     $('#playerReportBtn').onclick = () => {
       const code=$('#reportSyncCode').value.trim();
@@ -2405,8 +2411,11 @@
     }
     normalizeState();
     if(state.created && requestedView === 'host') activeView = 'host';
-    if(state.created && ((requestedView && requestedView !== 'host') || loadedShortSync) && activeView !== 'host') lobbyStage = 'pinLogin';
+    let startupRoom=new URLSearchParams(location.search).get('room');
+    if(!startupRoom){try{startupRoom=localStorage.getItem(ROOM_STORAGE_KEY)||'';}catch(e){}}
+    if(state.created && ((requestedView && requestedView !== 'host') || loadedShortSync || startupRoom) && activeView !== 'host') lobbyStage = 'pinLogin';
     render();
+    if(startupRoom) connectFirebaseRoom(startupRoom,false);
   })();
   </script>
 </body>
