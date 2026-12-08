@@ -3,6 +3,9 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
   <title>崩盤前夜：全球資本戰（獨立多視角終極版）</title>
   <style>
     :root{
@@ -180,7 +183,9 @@
         <button class="pill-btn" id="topRunAIBtn">🤖 執行所有 AI</button>
         <button class="pill-btn warn" id="restartBtn">🔄 重新開始</button>
         <button class="pill-btn" id="manualBtn">📖 說明書</button>
+        <button class="pill-btn" id="firebaseRoomBtn">🌐 Firebase 房間</button>
         <button class="pill-btn" id="syncModalBtn">🔗 多裝置同步碼</button>
+        <span id="firebaseStatus" style="font-size:11px;color:#cbd5e1">Firebase：未連線</span>
       </div>
     </div>
     <div class="stats">
@@ -216,7 +221,7 @@
         </div>
         <div class="role-tile">
           <div class="r-top"><span class="r-icon">🔑</span><div><h3>玩家報到：閱讀說明書並輸入配對 PIN</h3><p class="r-desc">同機分頁會自動讀取戰局；跨裝置可貼上主持人的同步碼。</p></div></div>
-          <textarea id="reportSyncCode" placeholder="跨裝置玩家可在此貼上同步碼（同機可留白）" style="width:100%;height:72px;padding:8px;border:1px solid #cbd5e1;border-radius:8px"></textarea>
+          <textarea id="reportSyncCode" placeholder="跨裝置玩家可在此貼上同步網址／精簡同步碼／舊版同步碼（同機可留白）" style="width:100%;height:72px;padding:8px;border:1px solid #cbd5e1;border-radius:8px"></textarea>
           <button class="pill-btn highlight" id="playerReportBtn">🔑 開始玩家報到</button>
         </div>
       </div>
@@ -258,6 +263,86 @@
     const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
     const STORAGE_KEY = 'capital_war_v4_state';
     const channel = ('BroadcastChannel' in window) ? new BroadcastChannel('capital_war_v4_sync') : null;
+    const DEFAULT_PUBLIC_URL = 'https://rickforgestudio.github.io/capital-meltdown/';
+    const firebaseConfig = {
+      apiKey: 'AIzaSyDA_YiabWxSIVzUE-d6R5vIuKNZgPZKCCo',
+      authDomain: 'capital-meltdown.firebaseapp.com',
+      databaseURL: 'https://capital-meltdown-default-rtdb.asia-southeast1.firebasedatabase.app',
+      projectId: 'capital-meltdown',
+      storageBucket: 'capital-meltdown.firebasestorage.app',
+      messagingSenderId: '1059016853630',
+      appId: '1:1059016853630:web:cf62b630e532a6ee70b02f',
+      measurementId: 'G-HSB7ZVDS28'
+    };
+    let firebaseDb=null, firebaseRoomId='', firebaseRoomRef=null, firebaseRoomUnsubscribe=null;
+    let firebaseStatus='未連線';
+    try{
+      if(window.firebase){
+        if(!firebase.apps.length) firebase.initializeApp(firebaseConfig);
+        firebaseDb=firebase.database();
+      }
+    }catch(e){ firebaseStatus='Firebase 初始化失敗'; }
+
+    function makeRoomId(){
+      const alphabet='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+      return Array.from({length:6},()=>alphabet[Math.floor(Math.random()*alphabet.length)]).join('');
+    }
+
+    function publicRoomUrl(roomId=firebaseRoomId){
+      if(!roomId) return DEFAULT_PUBLIC_URL;
+      return `${DEFAULT_PUBLIC_URL}?room=${encodeURIComponent(roomId)}`;
+    }
+
+    function firebaseSnapshot(){
+      return {state,pendingEvent,eventDeck,currentLevel,updatedAt:firebase.database.ServerValue.TIMESTAMP};
+    }
+
+    function firebaseWrite(){
+      if(!firebaseRoomRef || !state) return;
+      firebaseRoomRef.set(firebaseSnapshot()).catch(()=>{firebaseStatus='同步失敗，請檢查 Firebase Rules';updateFirebaseStatus();});
+    }
+
+    function updateFirebaseStatus(){
+      const el=$('#firebaseStatus');
+      if(el) el.textContent=`Firebase：${firebaseStatus}${firebaseRoomId?`｜房間 ${firebaseRoomId}`:''}`;
+    }
+
+    function disconnectFirebaseRoom(){
+      if(firebaseRoomRef && firebaseRoomUnsubscribe) firebaseRoomRef.off('value',firebaseRoomUnsubscribe);
+      firebaseRoomRef=null;firebaseRoomUnsubscribe=null;firebaseRoomId='';firebaseStatus='未連線';updateFirebaseStatus();
+    }
+
+    function connectFirebaseRoom(roomId,createIfMissing=false){
+      if(!firebaseDb){toast('Firebase SDK 尚未載入，請確認網路連線');return false;}
+      const clean=String(roomId||'').trim().toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,12);
+      if(!clean){toast('請輸入 6 位房間碼');return false;}
+      disconnectFirebaseRoom();
+      firebaseRoomId=clean;firebaseRoomRef=firebaseDb.ref(`rooms/${clean}`);firebaseStatus='連線中';updateFirebaseStatus();
+      firebaseRoomUnsubscribe=snap=>{
+        const remote=snap.val();
+        if(!remote){
+          firebaseStatus=createIfMissing?'建立房間中':'找不到房間';updateFirebaseStatus();
+          if(createIfMissing) firebaseWrite();
+          return;
+        }
+        if(remote.state){
+          state=remote.state;pendingEvent=remote.pendingEvent||null;eventDeck=remote.eventDeck||[];currentLevel=state.level||remote.currentLevel||currentLevel;
+          normalizeState();
+          firebaseStatus='已同步';updateFirebaseStatus();render();
+        }
+      };
+      firebaseRoomRef.on('value',firebaseRoomUnsubscribe,()=>{firebaseStatus='同步失敗，請檢查 Firebase Rules';updateFirebaseStatus();});
+      if(createIfMissing) firebaseWrite();
+      return true;
+    }
+
+    function createFirebaseRoom(){
+      if(!firebaseDb){toast('Firebase SDK 尚未載入，仍可使用本機同步');return false;}
+      const id=makeRoomId();
+      connectFirebaseRoom(id,true);
+      toast(`已建立 Firebase 房間 ${id}`);
+      return true;
+    }
 
     const roleDefs=[
       {id:'tycoon',name:'地產大亨',icon:'🏢',color:'#bd7b28',tagline:'重資產收租霸主・警惕維護費與流動性斷鏈',cash:1200,credit:70,greenHouse:2,brownHouse:2},
@@ -372,6 +457,7 @@
       const payload = { state, pendingEvent, eventDeck, currentLevel };
       try { localStorage.setItem(STORAGE_KEY, JSON.stringify(payload)); } catch(e){}
       if(channel) channel.postMessage({ type: 'SYNC', payload });
+      firebaseWrite();
     }
 
     if(channel){
@@ -513,6 +599,205 @@
         normalizeState();
         return true;
       }catch(e){toast('同步碼格式錯誤');return false;}
+    }
+
+    // QR 同步專用：只保留必要數值，再以輕量 LZSS + Base64 URL-safe 編碼壓縮。
+    function shortSyncPayload(){
+      return [
+        1, currentLevel, state.round, state.gri,
+        state.housePrice, state.houseBrownPrice, state.stockPrice, state.stockBrownPrice,
+        state.subprime?1:0, state.crashed?1:0, state.settled?1:0,
+        state.turnEvent||null, pendingEvent?.id||null, state.humanCount, state.drawnRoles||[]
+      , state.players.map(p=>[
+          p.cash, p.debt, p.bankDebt||0, p.credit===undefined?null:p.credit,
+          p.greenHouse||0, p.brownHouse||0, p.greenStock||0, p.brownStock||0,
+          p.risk===undefined?null:p.risk, p.resentment===undefined?null:p.resentment,
+          p.policy===undefined?null:p.policy, p.blackMoney===undefined?null:p.blackMoney,
+          p.cds||0, p.insurance||0, p.pin||'', p.human?1:0, p.mainUsed?1:0,
+          p.hidden?.ultUsed?1:0, p.hidden?.trumpUsed?1:0
+        ])];
+    }
+
+    function utf8Bytes(text){
+      if(window.TextEncoder) return new TextEncoder().encode(text);
+      return Uint8Array.from(unescape(encodeURIComponent(text)),c=>c.charCodeAt(0));
+    }
+
+    function utf8Text(bytes){
+      if(window.TextDecoder) return new TextDecoder().decode(bytes);
+      return decodeURIComponent(escape(String.fromCharCode(...bytes)));
+    }
+
+    function lzssCompress(bytes){
+      const out=[1]; let i=0;
+      while(i<bytes.length){
+        const flagIndex=out.length; out.push(0);
+        for(let bit=0;bit<8 && i<bytes.length;bit++){
+          let bestLength=0,bestDistance=0;
+          const start=Math.max(0,i-255);
+          for(let j=i-1;j>=start;j--){
+            let len=0;
+            while(len<258 && i+len<bytes.length && bytes[j+len]===bytes[i+len]){
+              len++;
+              if(j+len>=i) break;
+            }
+            if(len>=3 && len>bestLength){bestLength=len;bestDistance=i-j;if(len===258)break;}
+          }
+          if(bestLength>=3){
+            out.push(bestDistance,bestLength-3); i+=bestLength;
+          }else{
+            out[flagIndex]|=(1<<bit); out.push(bytes[i++]);
+          }
+        }
+      }
+      return Uint8Array.from(out);
+    }
+
+    function lzssDecompress(bytes){
+      const out=[]; let i=1;
+      while(i<bytes.length){
+        const flags=bytes[i++];
+        for(let bit=0;bit<8 && i<bytes.length;bit++){
+          if(flags&(1<<bit)) out.push(bytes[i++]);
+          else{
+            if(i+1>=bytes.length) throw new Error('short sync truncated');
+            const distance=bytes[i++], length=bytes[i++]+3;
+            if(!distance || distance>out.length) throw new Error('short sync distance invalid');
+            for(let j=0;j<length;j++) out.push(out[out.length-distance]);
+          }
+        }
+      }
+      return Uint8Array.from(out);
+    }
+
+    function base64UrlEncode(bytes){
+      let binary=''; bytes.forEach(b=>binary+=String.fromCharCode(b));
+      return btoa(binary).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+    }
+
+    function base64UrlDecode(code){
+      const raw=code.replace(/-/g,'+').replace(/_/g,'/')+'='.repeat((4-code.length%4)%4);
+      const binary=atob(raw); return Uint8Array.from(binary,c=>c.charCodeAt(0));
+    }
+
+    function encodeShortSync(){
+      const compressed=lzssCompress(utf8Bytes(JSON.stringify(shortSyncPayload())));
+      return base64UrlEncode(compressed);
+    }
+
+    function decodeShortSync(code){
+      const bytes=lzssDecompress(base64UrlDecode(code.trim()));
+      const parsed=JSON.parse(utf8Text(bytes));
+      if(!Array.isArray(parsed) || parsed[0]!==1 || !Array.isArray(parsed[15])) throw new Error('short sync payload invalid');
+      return parsed;
+    }
+
+    function applyShortSync(code,{broadcast=true}={}){
+      const data=decodeShortSync(code);
+      const [version,level,round,gri,housePrice,houseBrownPrice,stockPrice,stockBrownPrice,subprime,crashed,settled,turnEvent,pendingId,humanCount,drawnRoles,players]=data;
+      currentLevel=Number(level)||currentLevel;
+      state=baseState();
+      state.created=true; state.level=currentLevel; state.round=Number(round)||1; state.gri=Number(gri)||0;
+      state.housePrice=Number(housePrice)||550; state.houseBrownPrice=Number(houseBrownPrice)||400;
+      state.stockPrice=Number(stockPrice)||250; state.stockBrownPrice=Number(stockBrownPrice)||150;
+      state.subprime=Boolean(subprime); state.crashed=Boolean(crashed); state.settled=Boolean(settled);
+      state.turnEvent=turnEvent||null; state.humanCount=Number(humanCount)||6; state.drawnRoles=Array.isArray(drawnRoles)?drawnRoles:[];
+      state.prevHousePrice=state.housePrice; state.prevStockPrice=state.stockPrice;
+      state.roundStartPrices={house:state.housePrice,houseBrown:state.houseBrownPrice,stock:state.stockPrice,stockBrown:state.stockBrownPrice};
+      state.players.forEach((p,index)=>{
+        const v=players?.[index]||[];
+        [p.cash,p.debt,p.bankDebt,p.credit,p.greenHouse,p.brownHouse,p.greenStock,p.brownStock,p.risk,p.resentment,p.policy,p.blackMoney,p.cds,p.insurance,p.pin,p.human,p.mainUsed,p.hidden.ultUsed,p.hidden.trumpUsed]=v;
+        p.credit=p.credit===null?undefined:p.credit;
+        p.risk=p.risk===null?undefined:p.risk; p.resentment=p.resentment===null?undefined:p.resentment; p.policy=p.policy===null?undefined:p.policy; p.blackMoney=p.blackMoney===null?undefined:p.blackMoney;
+        p.human=Boolean(p.human); p.ai=!p.human; p.mainUsed=Boolean(p.mainUsed); p.hidden.ultUsed=Boolean(p.hidden.ultUsed); p.hidden.trumpUsed=Boolean(p.hidden.trumpUsed);
+      });
+      pendingEvent=pendingId?events.find(e=>e.id===pendingId)||null:null;
+      eventDeck=buildDeckForPhase(currentLevel,state.round);
+      normalizeState();
+      if(broadcast) broadcastSync();
+      return true;
+    }
+
+    function syncUrlForCurrentState(){
+      const code=encodeShortSync();
+      const base=location.origin==='null' ? location.href.split('?')[0] : `${location.origin}${location.pathname}`;
+      return {code,url:`${base}?s=${code}&nonce=${Math.floor(1000+Math.random()*9000)}`};
+    }
+
+    // 離線 QR Canvas 備援：內嵌 Byte mode／M 級容錯的 QR 產生器，不依賴外部套件。
+    const qrEccCodewordsM=[-1,10,16,26,18,24,16,18,22,22,26,30,22,22,24,24,28,28,26,26,28];
+    const qrBlocksM=[-1,1,1,1,2,2,4,4,4,5,5,5,8,8,9,9,10,10,11,13,14];
+    const qrExp=new Uint8Array(512), qrLog=new Uint8Array(256);
+    (()=>{let x=1;for(let i=0;i<255;i++){qrExp[i]=x;qrLog[x]=i;x<<=1;if(x&256)x^=0x11d;}for(let i=255;i<512;i++)qrExp[i]=qrExp[i-255];})();
+    const qrMul=(a,b)=>a&&b?qrExp[qrLog[a]+qrLog[b]]:0;
+    const qrBch=(value,poly)=>{let rem=value;const degree=31-Math.clz32(poly);while(rem && 31-Math.clz32(rem)>=degree)rem^=poly<<((31-Math.clz32(rem))-degree);return rem;};
+    const qrFormatBits=mask=>(((mask<<10)|qrBch(mask<<10,0x537))^0x5412)>>>0;
+    const qrVersionBits=version=>(version<<12)|qrBch(version<<12,0x1f25);
+    const qrRawModules=version=>{let result=(16*version+128)*version+64;if(version>=2){const n=Math.floor(version/7)+2;result-=(25*n-10)*n-55;if(version>=7)result-=36;}return result;};
+    const qrAlignments=version=>{if(version===1)return [];const size=version*4+17,n=Math.floor(version/7)+2,step=Math.floor((version*4+n*2+1)/(n*2-2))*2,pos=[6];for(let i=0;i<n-1;i++)pos.push(size-7-(n-2-i)*step);return pos;};
+    const qrMask=(mask,x,y)=>mask===0?(x+y)%2===0:mask===1?y%2===0:mask===2?x%3===0:mask===3?(x+y)%3===0:mask===4?(Math.floor(y/2)+Math.floor(x/3))%2===0:mask===5?(x*y)%2+(x*y)%3===0:mask===6?((x*y)%2+(x*y)%3)%2===0:((x+y)%2+(x*y)%3)%2===0;
+
+    function qrGenerator(dataLen){
+      const bits=4+(dataLen<256?8:16)+dataLen*8;
+      for(let version=1;version<=20;version++){
+        const capacity=(Math.floor(qrRawModules(version)/8)-qrEccCodewordsM[version]*qrBlocksM[version])*8;
+        if(bits<=capacity)return version;
+      }
+      throw new Error('離線 QR 內容過長');
+    }
+
+    function qrDataCodewords(text,version){
+      const bytes=utf8Bytes(text), raw=Math.floor(qrRawModules(version)/8), ecc=qrEccCodewordsM[version], blocks=qrBlocksM[version];
+      const capacity=(raw-ecc*blocks)*8, bits=[];
+      const put=(value,count)=>{for(let i=count-1;i>=0;i--)bits.push((value>>>i)&1);};
+      put(4,4);put(bytes.length,version<10?8:16);bytes.forEach(b=>put(b,8));
+      if(bits.length>capacity)throw new Error('離線 QR 內容過長');
+      for(let i=0;i<Math.min(4,capacity-bits.length);i++)bits.push(0);
+      while(bits.length%8)bits.push(0);
+      let pad=0;while(bits.length<capacity){put(pad?0x11:0xec,8);pad^=1;}
+      const data=[];for(let i=0;i<bits.length;i+=8){let v=0;for(let j=0;j<8;j++)v=(v<<1)|bits[i+j];data.push(v);}
+      const generator=[1];
+      for(let i=0;i<ecc;i++){const next=new Uint8Array(generator.length+1);for(let j=0;j<generator.length;j++){next[j]^=generator[j];next[j+1]^=qrMul(generator[j],qrExp[i]);}generator.push(0);for(let j=generator.length-1;j>0;j--)generator[j]=next[j];generator[0]=next[0];}
+      const shortBlocks=blocks-(raw%blocks), shortData=Math.floor(raw/blocks)-ecc, dataBlocks=[], eccBlocks=[];let offset=0;
+      for(let block=0;block<blocks;block++){const length=shortData+(block>=shortBlocks?1:0),part=data.slice(offset,offset+length);offset+=length;const rem=new Uint8Array(ecc);part.forEach(value=>{const factor=value^rem[0];rem.copyWithin(0,1);rem[ecc-1]=0;for(let j=0;j<ecc;j++)rem[j]^=qrMul(generator[j+1],factor);});dataBlocks.push(part);eccBlocks.push([...rem]);}
+      const codewords=[];for(let i=0;i<=shortData;i++)dataBlocks.forEach(block=>{if(i<block.length)codewords.push(block[i]);});for(let i=0;i<ecc;i++)eccBlocks.forEach(block=>codewords.push(block[i]));return codewords;
+    }
+
+    function qrMatrix(text,mask){
+      const bytes=utf8Bytes(text),version=qrGenerator(bytes.length),size=version*4+17,modules=Array.from({length:size},()=>Array(size).fill(false)),func=Array.from({length:size},()=>Array(size).fill(false));
+      const set=(x,y,d,isFunc=true)=>{if(x>=0&&y>=0&&x<size&&y<size){modules[y][x]=!!d;if(isFunc)func[y][x]=true;}};
+      const finder=(cx,cy)=>{for(let dy=-1;dy<=7;dy++)for(let dx=-1;dx<=7;dx++){const x=cx+dx,y=cy+dy,d=0<=dx&&dx<=6&&0<=dy&&dy<=6&&(dx===0||dx===6||dy===0||dy===6|| (dx>=2&&dx<=4&&dy>=2&&dy<=4));set(x,y,d);}};
+      finder(0,0);finder(size-7,0);finder(0,size-7);
+      qrAlignments(version).forEach(y=>qrAlignments(version).forEach(x=>{if(!func[y][x])for(let dy=-2;dy<=2;dy++)for(let dx=-2;dx<=2;dx++)set(x+dx,y+dy,Math.max(Math.abs(dx),Math.abs(dy))!==1);}));
+      for(let i=8;i<size-8;i++){if(!func[6][i])set(i,6,i%2===0);if(!func[i][6])set(6,i,i%2===0);}
+      for(let i=0;i<15;i++){const bit=((qrFormatBits(mask)>>>i)&1)!==0;if(i<6)set(8,i,bit);else if(i<8)set(8,i+1,bit);else set(8,size-15+i,bit);if(i<8)set(size-i-1,8,bit);else if(i<9)set(15-i,8,bit);else set(14-i,8,bit);}set(8,size-8,true);
+      if(version>=7){const bits=qrVersionBits(version);for(let i=0;i<18;i++){const bit=((bits>>>i)&1)!==0;set(Math.floor(i/3),i%3+size-11,bit);set(i%3+size-11,Math.floor(i/3),bit);}}
+      const codewords=qrDataCodewords(text,version);let bitIndex=0,up=true;for(let right=size-1;right>=1;right-=2){if(right===6)right--;for(let vert=0;vert<size;vert++){const y=up?size-1-vert:vert;for(let j=0;j<2;j++){const x=right-j;if(!func[y][x]){const bit=bitIndex<codewords.length*8?((codewords[bitIndex>>>3]>>>(7-(bitIndex&7)))&1)!==0:false;modules[y][x]=bit^qrMask(mask,x,y);bitIndex++;}}}up=!up;}
+      return {modules,size};
+    }
+
+    function qrPenalty(modules,size){
+      let score=0;
+      for(let y=0;y<size;y++){let run=1;for(let x=1;x<size;x++){if(modules[y][x]===modules[y][x-1])run++;else{if(run>=5)score+=run-2;run=1;}}if(run>=5)score+=run-2;}
+      for(let x=0;x<size;x++){let run=1;for(let y=1;y<size;y++){if(modules[y][x]===modules[y-1][x])run++;else{if(run>=5)score+=run-2;run=1;}}if(run>=5)score+=run-2;}
+      for(let y=0;y<size-1;y++)for(let x=0;x<size-1;x++)if(modules[y][x]===modules[y+1][x]&&modules[y][x]===modules[y][x+1]&&modules[y][x]===modules[y+1][x+1])score+=3;
+      for(let y=0;y<size;y++)for(let x=0;x<size-6;x++)if(modules[y][x]&&!modules[y][x+1]&&modules[y][x+2]&&modules[y][x+3]&&modules[y][x+4]&&!modules[y][x+5]&&modules[y][x+6])score+=40;
+      for(let x=0;x<size;x++)for(let y=0;y<size-6;y++)if(modules[y][x]&&!modules[y+1][x]&&modules[y+2][x]&&modules[y+3][x]&&modules[y+4][x]&&!modules[y+5][x]&&modules[y+6][x])score+=40;
+      let dark=0;modules.forEach(row=>row.forEach(v=>{if(v)dark++;}));score+=Math.floor(Math.abs(dark*20/size/size-10))*10;return score;
+    }
+
+    function drawQrFallback(container,text){
+      container.innerHTML='';const canvas=document.createElement('canvas');canvas.width=240;canvas.height=240;canvas.style.width='240px';canvas.style.height='240px';
+      try{const version=qrGenerator(utf8Bytes(text).length);let best=null;for(let mask=0;mask<8;mask++){const candidate=qrMatrix(text,mask);const score=qrPenalty(candidate.modules,candidate.size);if(!best||score<best.score)best={...candidate,score};}const ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,240,240);const quiet=4,cell=Math.max(1,Math.floor(240/(best.size+quiet*2))),offset=Math.floor((240-cell*(best.size+quiet*2))/2);ctx.fillStyle='#000';for(let y=0;y<best.size;y++)for(let x=0;x<best.size;x++)if(best.modules[y][x])ctx.fillRect(offset+(x+quiet)*cell,offset+(y+quiet)*cell,cell,cell);canvas.setAttribute('aria-label',`離線 QR Code（第 ${version} 版）`);}catch(e){const ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,240,240);ctx.fillStyle='#102236';ctx.font='bold 14px sans-serif';ctx.textAlign='center';ctx.fillText('QR 產生失敗',120,115);ctx.font='11px sans-serif';ctx.fillText('請使用下方同步網址',120,137);}container.appendChild(canvas);
+    }
+
+    function renderQrCode(url,targetId='qrCodeBox'){
+      const box=document.getElementById(targetId); if(!box) return;
+      box.innerHTML='';
+      if(window.QRCode){
+        try{ new QRCode(box,{text:url,width:240,height:240,colorDark:'#000000',colorLight:'#ffffff',correctLevel:QRCode.CorrectLevel.M}); return; }catch(e){}
+      }
+      drawQrFallback(box,url);
     }
 
     function taskProgress(p){
@@ -1561,6 +1846,16 @@
       }
     }
 
+    function claimRandomRole(){
+      const available=state.players.filter(p=>p.human && !(state.drawnRoles||[]).includes(p.id));
+      if(!available.length){toast('目前沒有尚未領取的真人角色');return;}
+      const role=fisherYates(available)[0];
+      state.drawnRoles=state.drawnRoles||[]; state.drawnRoles.push(role.id);
+      pendingLoginRole=role; lobbyStage='welcome';
+      log(`🎲 玩家隨機領取 ${role.icon} ${role.name} 陣營。`);
+      broadcastSync(); render();
+    }
+
     // 切換視角時的隱私防窺確認幕
     function switchViewWithPrivacy(targetView){
       if(targetView === null || targetView === 'host'){
@@ -1594,7 +1889,7 @@
       }
       if(lobbyStage==='pinLogin'){
         $('#briefingView').style.display='none';$('#playerLoginView').style.display='block';$('#roleGrid').style.display='none';
-        $('#playerLoginView').innerHTML=`<div class="card" style="max-width:520px;margin:0 auto;text-align:center;padding:34px 24px"><div style="font-size:52px">🔑</div><h2>輸入你的專屬配對 PIN 碼</h2><p style="color:var(--muted)">請輸入主持人發給你的小組配對 PIN。PIN 只會對應真人角色，AI 角色的 PIN 無法登入。</p><input id="rolePinLogin" inputmode="numeric" autocomplete="one-time-code" maxlength="4" pattern="[0-9]{4}" placeholder="4 位數 PIN" style="font-size:30px;letter-spacing:10px;text-align:center;padding:12px;width:220px;border:2px solid #94a3b8;border-radius:10px"><div style="margin-top:18px"><button class="big-btn blue" id="rolePinLoginBtn">🚀 登入我的陣營</button></div><p id="rolePinError" style="min-height:22px;margin:14px 0 0;color:var(--red);font-weight:700"></p></div>`;
+        $('#playerLoginView').innerHTML=`<div class="card" style="max-width:520px;margin:0 auto;text-align:center;padding:34px 24px"><div style="font-size:52px">🔑</div><h2>輸入你的專屬配對 PIN 碼</h2><p style="color:var(--muted)">請輸入主持人發給你的小組配對 PIN。PIN 只會對應真人角色，AI 角色的 PIN 無法登入。</p><input id="rolePinLogin" inputmode="numeric" autocomplete="one-time-code" maxlength="4" pattern="[0-9]{4}" placeholder="4 位數 PIN" style="font-size:30px;letter-spacing:10px;text-align:center;padding:12px;width:220px;border:2px solid #94a3b8;border-radius:10px"><div style="margin-top:18px;display:flex;justify-content:center;gap:8px;flex-wrap:wrap"><button class="big-btn blue" id="rolePinLoginBtn" style="width:auto">🚀 登入我的陣營</button><button class="big-btn" id="roleRandomClaimBtn" style="width:auto">🎲 隨機領取真人角色</button></div><p id="rolePinError" style="min-height:22px;margin:14px 0 0;color:var(--red);font-weight:700"></p></div>`;
         setTimeout(()=>$('#rolePinLogin')?.focus(),0);
         return;
       }
@@ -1933,6 +2228,47 @@
       $('#log').innerHTML = state.logs.map(x => `<p><time>[R${x.r}]</time>${x.msg}</p>`).join('');
     }
 
+    function extractShortCode(text){
+      const raw=text.trim();
+      try{
+        if(raw.includes('?s=')){ return new URL(raw,location.href).searchParams.get('s'); }
+      }catch(e){}
+      return raw;
+    }
+
+    function importAnySync(text){
+      const raw=text.trim(); if(!raw) return false;
+      const short=extractShortCode(raw);
+      try{
+        if(short && /^[A-Za-z0-9_-]+$/.test(short) && !raw.startsWith('{')){
+          applyShortSync(short); return true;
+        }
+      }catch(e){}
+      return importSyncCode(raw);
+    }
+
+    function openSyncModal(){
+      const localFileHint=location.protocol==='file:'?'<p class="badge warn" style="margin:10px 0 0">⚠️ 目前是本機檔案模式；要讓手機掃描後開啟，請先用 HTTP 伺服器或網頁託管方式開啟此頁。</p>':'';
+      openModal(`<h2>🔗 多裝置戰局同步</h2><p style="color:var(--muted)">手機玩家可直接用相機掃描 QR Code；掃描後會自動載入最新戰局，再輸入主持人發放的 PIN 登入角色。</p>${localFileHint}<div style="display:flex;justify-content:center;background:#fff;padding:14px;border-radius:12px;border:1px solid #d7e0e8"><div id="qrCodeBox" aria-label="戰局同步 QR Code"></div></div><div style="text-align:center;margin:10px 0"><button class="pill-btn highlight" id="regenerateQrBtn">🔄 重新產生隨機同步 QR Code</button></div><label style="display:block;font-weight:800;margin-top:10px">同步網址</label><textarea id="syncUrlBox" readonly style="width:100%;height:58px;font-size:11px;padding:8px;border-radius:8px;border:1px solid #cbd5e1"></textarea><label style="display:block;font-weight:800;margin-top:10px">文字同步碼備援</label><textarea id="syncCodeBox" style="width:100%;height:72px;font-size:11px;padding:8px;border-radius:8px;border:1px solid #cbd5e1"></textarea><div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap"><button class="big-btn blue" style="width:auto" id="copySyncUrlBtn">📋 複製同步網址</button><button class="big-btn blue" style="width:auto" id="copySyncBtn">📋 複製同步碼</button><button class="big-btn green" style="width:auto" id="importSyncBtn">📥 匯入同步碼／網址</button></div>`);
+      const refresh=()=>{const latest=syncUrlForCurrentState();$('#syncUrlBox').value=latest.url;$('#syncCodeBox').value=latest.code;renderQrCode(latest.url);};
+      refresh();
+      $('#regenerateQrBtn').onclick=()=>{broadcastSync();refresh();toast('已用最新戰局重新產生 QR Code');};
+      $('#copySyncUrlBtn').onclick=()=>{navigator.clipboard?.writeText($('#syncUrlBox').value);toast('已複製同步網址');};
+      $('#copySyncBtn').onclick=()=>{navigator.clipboard?.writeText($('#syncCodeBox').value);toast('已複製精簡同步碼');};
+      $('#importSyncBtn').onclick=()=>{try{if(importAnySync($('#syncCodeBox').value)){closeModal();render();toast('戰局已成功匯入同步！');}else toast('同步碼格式錯誤');}catch(err){toast('同步碼格式錯誤');}};
+    }
+
+    function openFirebaseRoomModal(){
+      const roomUrl=publicRoomUrl();
+      openModal(`<h2>🌐 Firebase 即時房間</h2><p style="color:var(--muted)">建立房間後，主持人與六位玩家可用同一組房間碼跨手機即時同步。房間資料會儲存在 Firebase Realtime Database。</p><p id="firebaseStatus" class="badge ${firebaseRoomId?'safe':'warn'}">Firebase：${firebaseStatus}${firebaseRoomId?`｜房間 ${firebaseRoomId}`:''}</p><div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0"><input id="firebaseRoomInput" maxlength="12" value="${firebaseRoomId}" placeholder="輸入 6 位房間碼" style="flex:1;min-width:170px;padding:10px;border:1px solid #cbd5e1;border-radius:8px;text-transform:uppercase"><button class="big-btn green" id="firebaseCreateRoomBtn" style="width:auto">➕ 建立新房間</button><button class="big-btn blue" id="firebaseJoinRoomBtn" style="width:auto">🔗 加入房間</button></div><label style="display:block;font-weight:800;margin-top:12px">公開房間網址（固定 GitHub Pages）</label><textarea id="firebaseRoomUrlBox" readonly style="width:100%;height:56px;font-size:11px;padding:8px;border-radius:8px;border:1px solid #cbd5e1">${roomUrl}</textarea><div style="display:flex;justify-content:center;background:#fff;padding:14px;border-radius:12px;border:1px solid #d7e0e8;margin-top:10px"><div id="firebaseQrBox" aria-label="Firebase 房間 QR Code"></div></div><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><button class="big-btn blue" style="width:auto" id="copyFirebaseUrlBtn">📋 複製公開網址</button><button class="pill-btn highlight" id="refreshFirebaseQrBtn">🔄 重新整理 QR</button></div><p style="font-size:12px;color:var(--muted);margin-bottom:0">玩家掃描後會自動加入此房間；若尚未建立房間，請先由主持人按「建立新房間」。</p>`);
+      const refresh=()=>{const url=publicRoomUrl($('#firebaseRoomInput')?.value.trim().toUpperCase()||firebaseRoomId);$('#firebaseRoomUrlBox').value=url;renderQrCode(url,'firebaseQrBox');updateFirebaseStatus();};
+      refresh();
+      $('#firebaseCreateRoomBtn').onclick=()=>{if(createFirebaseRoom()){$('#firebaseRoomInput').value=firebaseRoomId;refresh();}};
+      $('#firebaseJoinRoomBtn').onclick=()=>{const id=$('#firebaseRoomInput').value.trim();if(connectFirebaseRoom(id,false)){refresh();toast(`已加入 Firebase 房間 ${id.toUpperCase()}`);}};
+      $('#copyFirebaseUrlBtn').onclick=()=>{navigator.clipboard?.writeText($('#firebaseRoomUrlBox').value);toast('已複製 Firebase 公開房間網址');};
+      $('#refreshFirebaseQrBtn').onclick=()=>{refresh();toast('QR Code 已更新');};
+    }
+
     // --- 事件綁定 ---
     $('#switchRoleBtn').onclick = () => switchViewWithPrivacy(null);
     $('#openHostBtn').onclick = () => switchViewWithPrivacy('host');
@@ -1972,7 +2308,7 @@
     };
     $('#playerReportBtn').onclick = () => {
       const code=$('#reportSyncCode').value.trim();
-      if(code && !importSyncCode(code)){return;}
+      if(code && !importAnySync(code)){return;}
       if(!state || !state.created){toast('尚未找到已建立的戰局，請先由主持人建立戰局或匯入同步碼');return;}
       lobbyStage='briefing';briefingTab=0;pendingLoginRole=null;render();
     };
@@ -1989,26 +2325,8 @@
     });
 
     // 多裝置手動同步碼（給不同手機/電腦傳遞戰局狀態用）
-    $('#syncModalBtn').onclick = () => {
-      const code = btoa(unescape(encodeURIComponent(JSON.stringify({ state, pendingEvent, eventDeck, currentLevel }))));
-      openModal(`
-        <h2>🔗 跨裝置戰局同步碼</h2>
-        <p style="color:var(--muted)">若你們在<b>同一台電腦／平板</b>開多個分頁，系統已自動即時同步。若使用<b>不同手機／電腦</b>，可複製下方戰局碼貼給其他裝置匯入：</p>
-        <textarea id="syncCodeBox" style="width:100%;height:90px;font-size:11px;padding:8px;border-radius:8px;border:1px solid #cbd5e1">${code}</textarea>
-        <div style="margin-top:10px;display:flex;gap:8px">
-          <button class="big-btn blue" style="width:auto" id="copySyncBtn">📋 複製目前戰局碼</button>
-          <button class="big-btn green" style="width:auto" id="importSyncBtn">📥 匯入貼上的戰局碼</button>
-        </div>
-      `);
-      $('#copySyncBtn').onclick = () => { navigator.clipboard?.writeText($('#syncCodeBox').value); toast('已複製戰局同步碼'); };
-      $('#importSyncBtn').onclick = () => {
-        try {
-          const parsed = JSON.parse(decodeURIComponent(escape(atob($('#syncCodeBox').value.trim()))));
-          state = parsed.state; pendingEvent = parsed.pendingEvent; eventDeck = parsed.eventDeck || []; currentLevel = state.level || parsed.currentLevel || currentLevel; normalizeState();
-          broadcastSync(); closeModal(); render(); toast('戰局已成功匯入同步！');
-        } catch(err){ toast('同步碼格式錯誤'); }
-      };
-    };
+    $('#firebaseRoomBtn').onclick = openFirebaseRoomModal;
+    $('#syncModalBtn').onclick = openSyncModal;
 
     document.addEventListener('click', e => {
       if(e.target.closest('[data-manual-tab]')){openManual(Number(e.target.closest('[data-manual-tab]').dataset.manualTab));return;}
@@ -2016,6 +2334,7 @@
       if(e.target.closest('[data-brief-prev]')){briefingTab=Math.max(0,briefingTab-1);render();return;}
       if(e.target.closest('[data-brief-next]')){if(briefingTab<2){briefingTab++;render();}else{lobbyStage='pinLogin';render();}return;}
       if(e.target.id==='rolePinLoginBtn'){loginWithPin();return;}
+      if(e.target.id==='roleRandomClaimBtn'){claimRandomRole();return;}
       if(e.target.id==='startRoleBtn' && pendingLoginRole){
         activeView=pendingLoginRole.id;
         sessionStorage.setItem(SESSION_ROLE_KEY,activeView);
@@ -2059,14 +2378,24 @@
     });
 
     // 若戰情室想讓交易員偷看事件，交易員面板也可以直接按偷看
-    // 初始化載入（優先讀取本機既有戰局）
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if(saved){
-        const p = JSON.parse(saved);
-        state = p.state; pendingEvent = p.pendingEvent; eventDeck = p.eventDeck || []; currentLevel = state.level || p.currentLevel || currentLevel; normalizeState();
-      }
-    } catch(e){}
+    // 初始化載入：QR 短同步碼優先，其次才讀取本機既有戰局。
+    let loadedShortSync=false;
+    const startupShortCode=new URLSearchParams(location.search).get('s');
+    if(startupShortCode){
+      try{
+        loadedShortSync=applyShortSync(startupShortCode,{broadcast:false});
+        if(loadedShortSync){ history.replaceState({},document.title,location.pathname); broadcastSync(); }
+      }catch(e){ toast('QR 同步碼無法讀取，請重新掃描或改用文字同步碼'); }
+    }
+    if(!loadedShortSync){
+      try {
+        const saved = localStorage.getItem(STORAGE_KEY);
+        if(saved){
+          const p = JSON.parse(saved);
+          state = p.state; pendingEvent = p.pendingEvent; eventDeck = p.eventDeck || []; currentLevel = state.level || p.currentLevel || currentLevel; normalizeState();
+        }
+      } catch(e){}
+    }
 
     if(!state){
       state = baseState();
@@ -2076,7 +2405,7 @@
     }
     normalizeState();
     if(state.created && requestedView === 'host') activeView = 'host';
-    if(state.created && requestedView && requestedView !== 'host') lobbyStage = 'pinLogin';
+    if(state.created && ((requestedView && requestedView !== 'host') || loadedShortSync) && activeView !== 'host') lobbyStage = 'pinLogin';
     render();
   })();
   </script>
