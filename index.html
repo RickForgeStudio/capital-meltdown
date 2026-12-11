@@ -284,6 +284,7 @@
     let firebaseDb=null, firebaseAuth=null, firebaseRoomId='', firebaseRoomRef=null;
     let firebasePublicUnsubscribe=null, firebasePrivateUnsubscribe=null, firebaseCommandUnsubscribe=null, firebasePlayerPrivateUnsubscribe=null;
     let firebaseStatus='未連線';
+    let localOnlyMode=false;
     let resumeCandidate=null, startupNotice='';
     let aiQueueToken=0;
     let resetInProgress=false;
@@ -333,7 +334,8 @@
       let saved=null;
       try{saved=JSON.parse(sessionStorage.getItem(HOST_SESSION_KEY)||'null');}catch(e){}
       const expected=state?.hostUid || (saved && saved.roomId===firebaseRoomId && saved.gameId===state?.gameId ? saved.hostUid : null);
-      return Boolean(activeView==='host' && expected && firebaseAuth?.currentUser?.uid===expected);
+      const localOnly=localOnlyMode || !firebaseAuth || !firebaseDb;
+      return Boolean(activeView==='host' && expected && (localOnly || firebaseAuth?.currentUser?.uid===expected));
     }
 
     function saveHostSession(){
@@ -431,12 +433,17 @@
     }
 
     async function activateClaimedRole(roleId){
-      const user=await ensureAnonymousAuth();
-      const claim=(await firebaseRoomRef.child('claims').child(roleId).once('value')).val();
-      if(!claim || claim.uid!==user.uid) throw new Error('claim-invalid');
-      pendingLoginRole=player(roleId);
-      pendingRoleId=roleId;
-      lobbyStage='welcome';
+      if(firebaseRoomRef){
+        const user=await ensureAnonymousAuth();
+        const claim=(await firebaseRoomRef.child('claims').child(roleId).once('value')).val();
+        if(!claim || claim.uid!==user.uid) throw new Error('claim-invalid');
+      }
+      activeView=roleId;
+      pendingLoginRole=null;
+      pendingRoleId=null;
+      lobbyStage='entrance';
+      sessionStorage.setItem(SESSION_ROLE_KEY,roleId);
+      attachPlayerPrivateListener(roleId);
       render();
     }
 
@@ -486,7 +493,7 @@
         return true;
       }).catch(error=>{
         if(firebaseRoomId===roomId && firebaseRoomRef===roomRef){
-          firebaseStatus='同步失敗，請檢查 Firebase Rules';
+          firebaseStatus='本機單機模式';
           updateFirebaseStatus();
           render();
         }
@@ -573,7 +580,14 @@
       const target=ref || (firebaseDb && clean ? firebaseDb.ref(`rooms/${clean}`) : null);
       if(!target) return true;
       try{ await target.remove(); return true; }
-      catch(e){ firebaseStatus='刪除房間失敗'; updateFirebaseStatus(); toast('Firebase 舊房間刪除失敗，請確認網路後再試'); return false; }
+      catch(e){
+        if(target===firebaseRoomRef){
+          firebaseStatus='刪除房間失敗';
+          updateFirebaseStatus();
+          toast('Firebase 舊房間刪除失敗，請確認網路後再試');
+        }
+        return false;
+      }
     }
 
     async function hashPin(pin,salt){
@@ -589,15 +603,15 @@
 
     function randomPin(){
       const values=crypto.getRandomValues(new Uint32Array(1));
-      return String(100000+(values[0]%900000));
+      return String(1000+(values[0]%9000));
     }
 
     async function issueRolePin(roleId,usedPins=new Set()){
       const target=player(roleId);if(!target) return null;
       let pin=randomPin(); while(usedPins.has(pin)) pin=randomPin(); usedPins.add(pin);
       const salt=randomSalt();
+      target.pin=pin;
       target.pinHash=await hashPin(pin,salt);target.pinSalt=salt;target.pinIssuedAt=Date.now();
-      delete target.pin;
       return pin;
     }
 
@@ -745,13 +759,17 @@
     }
 
     function connectFirebaseRoom(roomId,createIfMissing=false){
-      if(!firebaseDb){toast('Firebase SDK 尚未載入，請確認網路連線');return false;}
+      if(!firebaseDb){firebaseStatus='本機單機模式';updateFirebaseStatus();return false;}
       const clean=String(roomId||'').trim().toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,12);
       if(!clean){toast('請輸入 6 位房間碼');return false;}
       if(!firebaseAuth?.currentUser){
         firebaseStatus='匿名登入中';updateFirebaseStatus();
-        ensureAnonymousAuth().then(()=>connectFirebaseRoom(clean,createIfMissing)).catch(()=>{firebaseStatus='匿名登入失敗';updateFirebaseStatus();toast('Firebase Anonymous Auth 尚未啟用');});
-        return true;
+        ensureAnonymousAuth().then(user=>{
+          localOnlyMode=false;
+          if(state?.hostUid==='local-host') state.hostUid=user.uid;
+          connectFirebaseRoom(clean,createIfMissing);
+        }).catch(()=>{localOnlyMode=true;firebaseStatus='本機單機模式';updateFirebaseStatus();render();toast('Firebase 無法連線，已切換本機單機模式');});
+        return createIfMissing;
       }
       disconnectFirebaseRoom();
       firebaseRoomId=clean;try{localStorage.setItem(ROOM_STORAGE_KEY,clean);}catch(e){};if(state)state.roomId=clean;firebaseRoomRef=firebaseDb.ref(`rooms/${clean}`);firebaseStatus='連線中';updateFirebaseStatus();
@@ -803,15 +821,28 @@
             updateFirebaseStatus();
             render();
           }
-        });
+        }).catch(()=>{firebaseStatus='本機單機模式';updateFirebaseStatus();render();});
       }
       return true;
     }
 
     function createFirebaseRoom(){
-      if(!firebaseDb){toast('Firebase SDK 尚未載入，仍可使用本機同步');return false;}
       const id=makeRoomId();
-      if(!connectFirebaseRoom(id,true)) return false;
+      firebaseRoomId=id;
+      try{localStorage.setItem(ROOM_STORAGE_KEY,id);}catch(e){}
+      try{window.history.replaceState({},document.title,`${location.pathname}?room=${id}`);}catch(e){}
+      if(!firebaseDb){
+        firebaseStatus='本機單機模式';
+        updateFirebaseStatus();
+        render();
+        return true;
+      }
+      if(!connectFirebaseRoom(id,true)){
+        firebaseStatus='本機單機模式';
+        updateFirebaseStatus();
+        render();
+        return true;
+      }
       toast(`已建立 Firebase 房間 ${id}`);
       return true;
     }
@@ -1338,7 +1369,7 @@
     }
 
     async function regenerateAllPins(){
-      if(!(activeView==='host' && state?.hostUid && firebaseAuth?.currentUser?.uid===state.hostUid)) return {};
+      if(!(activeView==='host' && state?.hostUid && (isHostAuthenticated()))) return {};
       hostPinDelivery={};
       const usedPins=new Set();
       for(const p of state.players){
@@ -2625,7 +2656,7 @@
         if(error) error.textContent='配對 PIN 無效，請稍後再試。';
         pinLoginBusy=false;if(loginButton) loginButton.disabled=false;return;
       }
-      if(!/^\d{6}$/.test(pin)){
+      if(!/^\d{4}$/.test(pin)){
         if(error) error.textContent='配對 PIN 無效。';
         recordPinFailure();
         input?.focus();
@@ -2633,9 +2664,19 @@
         if(loginButton) loginButton.disabled=false;
         return;
       }
-      if(!firebaseRoomRef || firebaseStatus!=='已同步'){
-        if(error) error.textContent='配對 PIN 無效。';
+      if(!firebaseRoomRef || (firebaseStatus!=='已同步' && firebaseStatus!=='本機單機模式')){
+        if(error) error.textContent='房間尚未同步，請稍候或確認房號。';
         pinLoginBusy=false;if(loginButton) loginButton.disabled=false;return;
+      }
+      if(firebaseStatus==='本機單機模式'){
+        const localRole=state?.players?.find(p=>p.human && (p.pin===pin || p.pinHash===pin));
+        if(!localRole){
+          if(error) error.textContent='配對 PIN 無效。';
+          recordPinFailure();pinLoginBusy=false;if(loginButton) loginButton.disabled=false;return;
+        }
+        activeView=localRole.id;
+        sessionStorage.setItem(SESSION_ROLE_KEY,localRole.id);
+        lobbyStage='entrance';pinLoginBusy=false;render();return;
       }
       const finish=(role)=>{
         const roleObj=typeof role==='string'?player(role):role;
@@ -2712,8 +2753,8 @@
       }
       if(lobbyStage==='pinLogin'){
         $('#briefingView').style.display='none';$('#playerLoginView').style.display='block';$('#roleGrid').style.display='none';
-        const offline=firebaseStatus!=='已同步';
-        $('#playerLoginView').innerHTML=`<div class="card" style="max-width:520px;margin:0 auto;text-align:center;padding:34px 24px"><div style="font-size:52px">🔑</div><h2>輸入你的專屬配對 PIN 碼</h2><p style="color:var(--muted)">請輸入主持人私下發給你的小組配對 PIN。PIN 只會對應真人角色，AI 角色無法登入；每個 PIN 只能綁定一台裝置。</p><input id="rolePinLogin" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" placeholder="6 位數 PIN" style="font-size:30px;letter-spacing:8px;text-align:center;padding:12px;width:250px;border:2px solid #94a3b8;border-radius:10px"><div style="margin-top:18px;display:flex;justify-content:center;gap:8px;flex-wrap:wrap"><button class="big-btn blue" id="rolePinLoginBtn" ${offline?'disabled':''} style="width:auto">${offline?'⏳ 正在連線至主持人房間...':'🚀 登入我的陣營'}</button></div><p id="rolePinError" style="min-height:22px;margin:14px 0 0;color:var(--red);font-weight:700"></p></div>`;
+        const offline=firebaseStatus!=='已同步' && firebaseStatus!=='本機單機模式';
+        $('#playerLoginView').innerHTML=`<div class="card" style="max-width:520px;margin:0 auto;text-align:center;padding:34px 24px"><div style="font-size:52px">🔑</div><h2>輸入你的專屬配對 PIN 碼</h2><p style="color:var(--muted)">請輸入主持人私下發給你的小組配對 PIN。PIN 只會對應真人角色，AI 角色無法登入。</p><input id="rolePinLogin" inputmode="numeric" autocomplete="one-time-code" maxlength="4" pattern="[0-9]{4}" placeholder="4 位數 PIN" style="font-size:30px;letter-spacing:8px;text-align:center;padding:12px;width:250px;border:2px solid #94a3b8;border-radius:10px"><div style="margin-top:18px;display:flex;justify-content:center;gap:8px;flex-wrap:wrap"><button class="big-btn blue" id="rolePinLoginBtn" ${offline?'disabled':''} style="width:auto">${offline?'⏳ 正在連線至主持人房間...':'🚀 登入我的陣營'}</button></div><p id="rolePinError" style="min-height:22px;margin:14px 0 0;color:var(--red);font-weight:700"></p></div>`;
         setTimeout(()=>$('#rolePinLogin')?.focus(),0);
         return;
       }
@@ -2957,6 +2998,14 @@
               ${[1,2,3,4].map(lv => `<button class="pill-btn ${currentLevel===lv?'highlight':''}" data-set-lv="${lv}">Lv.${lv}</button>`).join('')}
             </div>
           </div>
+          <div class="card" style="margin:0 0 12px;padding:10px 12px;background:#f8fafc;box-shadow:none">
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+              <button class="pill-btn" data-host-sync>🔗 多裝置同步碼（QR Code 與房號）</button>
+              <button class="pill-btn" data-show-all-pins>👁️ 顯示全部 PIN</button>
+              <button class="pill-btn" data-switch-lobby>🔄 切換角色視角</button>
+              ${state.humanCount<6?'<button class="pill-btn warn" id="runAllAIBtn">🤖 執行 AI 行動</button>':''}
+            </div>
+          </div>
           <div class="event-box">
             ${autoAIRunning?'<div class="badge warn" style="display:block;margin-bottom:10px;padding:10px">🤖 AI 正在依序執行本回合決策（每位間隔 800ms），人類操作暫時鎖定。</div>':''}
             ${pendingEvent ? `
@@ -3107,18 +3156,28 @@
       if(resetInProgress) return;
       resetInProgress=true;
       const oldRoomId=firebaseRoomId, oldRef=firebaseRoomRef;
-      if(oldRef || oldRoomId){
-        await deleteFirebaseRoom(oldRoomId,oldRef).catch(()=>{});
-        disconnectFirebaseRoom();
-      }
       try{
-        const user=await ensureAnonymousAuth();
+        let user;
+        try{ user=await ensureAnonymousAuth(); }
+        catch(e){
+          user={uid:'local-host'};
+          localOnlyMode=true;
+          firebaseStatus='本機單機模式';
+          updateFirebaseStatus();
+        }
         currentLevel=Number($('#lobbyLevel').value);
         state=baseState();state.created=true;state.hostUid=user.uid;
         state.gameName=$('#lobbyGameName').value.trim()||'全球資本戰';state.humanCount=Number($('#lobbyHumanCount').value);state.drawnRoles=[];
         state.players.forEach(p=>{p.human=true;p.ai=false;});setRandomAI(state.humanCount);
         eventDeck=buildDeckForPhase(currentLevel,1);pendingEvent=null;history=[];sessionStorage.removeItem(SESSION_ROLE_KEY);activeView='host';lobbyStage='entrance';
         log(`📺 主持人建立戰局「${state.gameName}」（Lv.${currentLevel}，${state.humanCount} 位真人）。`);
+        render();
+        if(oldRef || oldRoomId){
+          deleteFirebaseRoom(oldRoomId,oldRef).catch(()=>{});
+          disconnectFirebaseRoom();
+          activeView='host';
+          render();
+        }
         if(!createFirebaseRoom()) throw new Error('Firebase 房間建立失敗');
         saveHostSession();
         await regenerateAllPins();
@@ -3153,6 +3212,15 @@
     $('#syncModalBtn').onclick = openSyncModal;
 
     document.addEventListener('click', e => {
+      if(e.target.closest('[data-show-all-pins]')){
+        if(!hostOnly()) return;
+        const rows=state.players.map(p=>`${p.icon} ${p.name}：${p.human?(hostPinDelivery[p.id]?.pin||'請重新發放'):'AI（無 PIN）'}`).join('<br>');
+        openModal(`<h2>👁️ 六大陣營登入 PIN</h2><p style="color:var(--muted)">請勿將此畫面投影給玩家。</p><div class="card">${rows}</div>`);
+        return;
+      }
+      if(e.target.closest('[data-host-sync]')){openSyncModal();return;}
+      if(e.target.closest('[data-switch-lobby]')){switchViewWithPrivacy(null);return;}
+      if(e.target.id==='runAllAIBtn'){runAllAI();return;}
       if(e.target.closest('[data-manual-tab]')){openManual(Number(e.target.closest('[data-manual-tab]').dataset.manualTab));return;}
       if(e.target.closest('[data-brief-tab]')){briefingTab=Number(e.target.closest('[data-brief-tab]').dataset.briefTab);render();return;}
       if(e.target.closest('[data-brief-prev]')){briefingTab=Math.max(0,briefingTab-1);render();return;}
