@@ -464,18 +464,35 @@
     }
 
     function firebaseWrite(){
-      if(activeView!=='host' || !firebaseRoomRef || !state) return;
+      if(activeView!=='host' || !firebaseRoomRef || !state || !firebaseDb) return Promise.resolve(false);
       const snap=sanitizeFirebaseValue(firebaseSnapshot());
       assertFirebaseSafe(snap,'firebaseSnapshot');
-      const roomPath=`rooms/${firebaseRoomId}`;
+      const roomId=firebaseRoomId;
+      const roomRef=firebaseRoomRef;
+      const roomPath=`rooms/${roomId}`;
       const updates={
         [`${roomPath}/schemaVersion`]:SCHEMA_VERSION,
         [`${roomPath}/gameId`]:state.gameId,
         [`${roomPath}/hostUid`]:state.hostUid,
         [`${roomPath}/public`]:snap.public
       };
-      Object.entries(snap.private||{}).forEach(([roleId,secret])=>{updates[`rooms/${firebaseRoomId}/private/${roleId}`]=secret;});
-      firebaseDb.ref().update(updates).catch(()=>{firebaseStatus='同步失敗，請檢查 Firebase Rules';updateFirebaseStatus();});
+      Object.entries(snap.private||{}).forEach(([roleId,secret])=>{updates[`rooms/${roomId}/private/${roleId}`]=secret;});
+      return firebaseDb.ref().update(updates).then(()=>{
+        if(firebaseRoomId===roomId && firebaseRoomRef===roomRef){
+          firebaseStatus='已同步';
+          updateFirebaseStatus();
+          render();
+        }
+        return true;
+      }).catch(error=>{
+        if(firebaseRoomId===roomId && firebaseRoomRef===roomRef){
+          firebaseStatus='同步失敗，請檢查 Firebase Rules';
+          updateFirebaseStatus();
+          render();
+        }
+        console.error('Firebase 房間寫入失敗',error);
+        return false;
+      });
     }
 
     function adoptFirebaseRemote(remote){ return adoptPublicRemote(remote); }
@@ -779,16 +796,23 @@
       else if(activeView && activeView!=='host'){
         attachPlayerPrivateListener(activeView);
       }
-      if(createIfMissing) firebaseWrite();
+      if(createIfMissing){
+        firebaseWrite().then(ok=>{
+          if(ok && firebaseRoomId===clean){
+            firebaseStatus='已同步';
+            updateFirebaseStatus();
+            render();
+          }
+        });
+      }
       return true;
     }
 
     function createFirebaseRoom(){
       if(!firebaseDb){toast('Firebase SDK 尚未載入，仍可使用本機同步');return false;}
       const id=makeRoomId();
-      connectFirebaseRoom(id,true);
+      if(!connectFirebaseRoom(id,true)) return false;
       toast(`已建立 Firebase 房間 ${id}`);
-      return true;
       return true;
     }
 
@@ -3084,7 +3108,7 @@
       resetInProgress=true;
       const oldRoomId=firebaseRoomId, oldRef=firebaseRoomRef;
       if(oldRef || oldRoomId){
-        deleteFirebaseRoom(oldRoomId,oldRef).catch(()=>{});
+        await deleteFirebaseRoom(oldRoomId,oldRef).catch(()=>{});
         disconnectFirebaseRoom();
       }
       try{
@@ -3095,7 +3119,11 @@
         state.players.forEach(p=>{p.human=true;p.ai=false;});setRandomAI(state.humanCount);
         eventDeck=buildDeckForPhase(currentLevel,1);pendingEvent=null;history=[];sessionStorage.removeItem(SESSION_ROLE_KEY);activeView='host';lobbyStage='entrance';
         log(`📺 主持人建立戰局「${state.gameName}」（Lv.${currentLevel}，${state.humanCount} 位真人）。`);
-        createFirebaseRoom();saveHostSession();await regenerateAllPins();firebaseWrite();broadcastSync();render();toast('戰局已建立；真人 PIN 已準備好，請逐組私下發放。');
+        if(!createFirebaseRoom()) throw new Error('Firebase 房間建立失敗');
+        saveHostSession();
+        await regenerateAllPins();
+        await firebaseWrite();
+        broadcastSync();render();toast('戰局已建立；真人 PIN 已準備好，請逐組私下發放。');
       }catch(e){
         console.error('建立戰局失敗',e);
         toast(`建立戰局失敗：${e?.message||'請確認 Firebase Anonymous Auth 已啟用'}`);
