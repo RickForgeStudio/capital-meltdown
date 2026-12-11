@@ -747,7 +747,27 @@
         }
         if(pub.schemaVersion!==SCHEMA_VERSION || !pub.gameId){firebaseStatus='找不到相容的舊房間';updateFirebaseStatus();return;}
         if(pub.ended || pub.crashed){disconnectFirebaseRoom();resetLocalToLobby(pub.ended?'上一局已結束，請建立新局。':'上一局已發生崩盤，請建立新局。');return;}
-        if(state?.created && state.gameId && state.gameId!==pub.gameId){firebaseStatus='房間屬於另一局';updateFirebaseStatus();return;}
+        if(state?.gameId && state.gameId!==pub.gameId){
+          if(activeView!=='host'){
+            history=[];
+            pendingLoginRole=null;
+            pendingRoleId=null;
+            resumeCandidate=null;
+            activeView=null;
+            lobbyStage='pinLogin';
+            try{
+              localStorage.removeItem(STORAGE_KEY);
+              sessionStorage.removeItem(SESSION_ROLE_KEY);
+            }catch(e){}
+            if(!adoptPublicRemote({schemaVersion:SCHEMA_VERSION,public:pub})) return;
+            firebaseStatus='已同步';
+            updateFirebaseStatus();
+            render();
+            toast('🔄 已同步最新戰局，請輸入新局配對 PIN');
+            return;
+          }
+          firebaseStatus='房間屬於另一局';updateFirebaseStatus();return;
+        }
         if(state?.created && state.gameId===pub.gameId && Number(pub.version||0)<Number(state.version||0)) return;
         if(!adoptPublicRemote({schemaVersion:SCHEMA_VERSION,public:pub})) return;
         autoRunAIIfReady();
@@ -768,6 +788,7 @@
       const id=makeRoomId();
       connectFirebaseRoom(id,true);
       toast(`已建立 Firebase 房間 ${id}`);
+      return true;
       return true;
     }
 
@@ -2544,11 +2565,7 @@
       if(resetInProgress) return;
       resetInProgress=true;
       const oldRoomId=firebaseRoomId, oldRef=firebaseRoomRef;
-      Promise.resolve(deleteFirebaseRoom(oldRoomId,oldRef)).then(deleted=>{
-        if(!deleted){
-          resetInProgress=false;
-          return;
-        }
+      Promise.resolve(deleteFirebaseRoom(oldRoomId,oldRef)).catch(()=>false).then(()=>{
         clearTimeout(aiQueueTimer);
         aiQueueTimer=null; autoAIRunning=false; aiQueueToken++;
         pendingActionConfirm=null; pendingMarketOrder=null;
@@ -2558,9 +2575,6 @@
         resetInProgress=false;
         if(channel) channel.postMessage({type:'RESET',gameId:null});
         toast('已重新開始，全局已回到開局大廳');
-      }).catch(()=>{
-        resetInProgress=false;
-        toast('重新開始失敗：舊 Firebase 房間未能清除');
       });
     }
 
@@ -2847,7 +2861,7 @@
       }
 
       return `
-        <div class="card" style="margin-bottom:10px;padding:10px 14px;border-left:4px solid #2563eb;background:#eff6ff;box-shadow:none">
+        <div id="pendingEvent" class="card" style="margin-bottom:10px;padding:10px 14px;border-left:4px solid #2563eb;background:#eff6ff;box-shadow:none">
           <b>🃏 本回合市場事件</b>
           ${pendingEvent ? `<span class="badge warn" style="margin-left:8px">${pendingEvent.name}</span><div style="margin-top:5px;color:var(--muted);font-size:12px">${pendingEvent.desc}</div>` : '<div style="margin-top:5px;color:var(--muted);font-size:12px">等待主持人翻開本回合市場事件</div>'}
         </div>
@@ -3070,7 +3084,7 @@
       resetInProgress=true;
       const oldRoomId=firebaseRoomId, oldRef=firebaseRoomRef;
       if(oldRef || oldRoomId){
-        if(!await deleteFirebaseRoom(oldRoomId,oldRef)){resetInProgress=false;return;}
+        deleteFirebaseRoom(oldRoomId,oldRef).catch(()=>{});
         disconnectFirebaseRoom();
       }
       try{
@@ -3082,7 +3096,10 @@
         eventDeck=buildDeckForPhase(currentLevel,1);pendingEvent=null;history=[];sessionStorage.removeItem(SESSION_ROLE_KEY);activeView='host';lobbyStage='entrance';
         log(`📺 主持人建立戰局「${state.gameName}」（Lv.${currentLevel}，${state.humanCount} 位真人）。`);
         createFirebaseRoom();saveHostSession();await regenerateAllPins();firebaseWrite();broadcastSync();render();toast('戰局已建立；真人 PIN 已準備好，請逐組私下發放。');
-      }catch(e){toast('建立戰局失敗，請確認 Firebase Anonymous Auth 已啟用。');}
+      }catch(e){
+        console.error('建立戰局失敗',e);
+        toast(`建立戰局失敗：${e?.message||'請確認 Firebase Anonymous Auth 已啟用'}`);
+      }
       finally{resetInProgress=false;}
     };
     $('#playerReportBtn').onclick = () => {
@@ -3172,10 +3189,20 @@
     const startupShortCode=new URLSearchParams(location.search).get('s');
     let startupRoom=new URLSearchParams(location.search).get('room');
     if(!startupRoom){try{startupRoom=localStorage.getItem(ROOM_STORAGE_KEY)||'';}catch(e){}}
+    if(startupRoom || startupShortCode){
+      try{
+        localStorage.removeItem(STORAGE_KEY);
+        sessionStorage.removeItem(SESSION_ROLE_KEY);
+      }catch(e){}
+      activeView=null;
+      lobbyStage='pinLogin';
+      history=[];
+      resumeCandidate=null;
+    }
     if(startupShortCode){
       try{
         loadedShortSync=applyShortSync(startupShortCode,{broadcast:false});
-        if(loadedShortSync){ startupRoom=pendingSyncRoom; history.replaceState({},document.title,location.pathname); }
+        if(loadedShortSync){ startupRoom=pendingSyncRoom; window.history.replaceState({},document.title,location.pathname); }
       }catch(e){ toast('QR 同步碼無法讀取，請重新掃描或改用文字同步碼'); }
     }
     if(!loadedShortSync && !startupRoom){
