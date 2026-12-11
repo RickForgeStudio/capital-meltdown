@@ -1,0 +1,53 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "rooms": {
+      "$roomId": {
+        ".write": "auth != null && ((!data.exists() && newData.child('hostUid').val() == auth.uid && newData.child('schemaVersion').val() == 2) || data.child('hostUid').val() == auth.uid)",
+        ".validate": "newData.hasChildren(['schemaVersion', 'gameId', 'hostUid', 'public']) && newData.child('schemaVersion').val() == 2 && newData.child('hostUid').isString()",
+        "public": {
+          ".read": "auth != null",
+          ".write": "auth != null && (root.child('rooms').child($roomId).child('hostUid').val() == auth.uid || newData.parent().child('hostUid').val() == auth.uid)",
+          ".validate": "newData.hasChildren(['schemaVersion', 'gameId', 'players']) && newData.child('schemaVersion').val() == 2 && newData.child('gameId').isString()"
+        },
+        "private": {
+          ".read": "auth != null && (root.child('rooms').child($roomId).child('hostUid').val() == auth.uid || data.parent().child('hostUid').val() == auth.uid)",
+          ".write": "auth != null && (root.child('rooms').child($roomId).child('hostUid').val() == auth.uid || newData.parent().child('hostUid').val() == auth.uid)",
+          "$roleId": {
+            ".read": "auth != null && root.child('rooms').child($roomId).child('hostUid').val() == auth.uid",
+            ".write": "auth != null && (root.child('rooms').child($roomId).child('hostUid').val() == auth.uid || newData.parent().parent().child('hostUid').val() == auth.uid)",
+            ".validate": "newData.hasChildren(['roleId', 'game']) && newData.child('roleId').val() == $roleId",
+            "game": {
+              ".read": "auth != null && (root.child('rooms').child($roomId).child('hostUid').val() == auth.uid || root.child('rooms').child($roomId).child('claims').child($roleId).child('uid').val() == auth.uid)",
+              ".write": "auth != null && (root.child('rooms').child($roomId).child('hostUid').val() == auth.uid || root.child('rooms').child($roomId).child('claims').child($roleId).child('uid').val() == auth.uid)",
+              ".validate": "newData.hasChildren(['blackMoney', 'cds', 'risk', 'hidden'])"
+            }
+          }
+        },
+        "claims": {
+          "$roleId": {
+            ".read": "auth != null && (root.child('rooms').child($roomId).child('hostUid').val() == auth.uid || data.child('uid').val() == auth.uid)",
+            ".write": "auth != null && root.child('rooms').child($roomId).child('hostUid').val() == auth.uid",
+            ".validate": "newData.hasChildren(['uid', 'deviceId']) && newData.child('uid').isString() && newData.child('deviceId').isString()"
+          }
+        },
+        "claimResults": {
+          "$uid": {
+            ".read": "auth != null && auth.uid == $uid",
+            ".write": "auth != null && root.child('rooms').child($roomId).child('hostUid').val() == auth.uid",
+            ".validate": "newData.hasChildren(['commandId', 'status']) && (newData.child('status').val() == 'approved' || newData.child('status').val() == 'failed')"
+          }
+        },
+        "commands": {
+          ".read": "auth != null && root.child('rooms').child($roomId).child('hostUid').val() == auth.uid",
+          "$commandId": {
+            ".read": "auth != null && root.child('rooms').child($roomId).child('hostUid').val() == auth.uid",
+            ".write": "auth != null && (root.child('rooms').child($roomId).child('hostUid').val() == auth.uid || (!data.exists() && newData.child('uid').val() == auth.uid && newData.child('status').val() == 'pending' && ((newData.child('type').val() == 'pinLogin' && newData.child('pin').isString() && newData.child('pin').val().matches(/^[0-9]{6}$/)) || (newData.child('type').val() == 'statePatch' && root.child('rooms').child($roomId).child('claims').child(newData.child('roleId').val()).child('uid').val() == auth.uid))))",
+            ".validate": "newData.hasChildren(['uid', 'deviceId', 'status', 'type']) && (newData.child('type').val() == 'pinLogin' || newData.child('type').val() == 'statePatch') && (newData.child('status').val() == 'pending' || newData.child('status').val() == 'approved' || newData.child('status').val() == 'failed')"
+          }
+        }
+      }
+    }
+  }
+}
