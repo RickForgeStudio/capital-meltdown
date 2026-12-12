@@ -352,7 +352,7 @@
       if(!firebaseRoomRef) return false;
       const remoteHostUid=(await firebaseRoomRef.child('public').child('hostUid').once('value')).val();
       if(remoteHostUid!==user.uid) return false;
-      state=state||baseState();
+      setStateSafely(state);
       state.hostUid=user.uid;
       activeView='host';
       saveHostSession();
@@ -393,11 +393,11 @@
     }
 
     function publicSnapshot(){
-      if(!state) return null;
+      if(!isStateObject(state)) setStateSafely(null);
       const players=Object.fromEntries((state.players||[]).map(p=>[p.id,publicPlayerSnapshot(p)]));
       return sanitizeFirebaseValue({
         schemaVersion:SCHEMA_VERSION,gameId:state.gameId,version:state.version||0,createdAt:state.createdAt,
-        created:Boolean(state.created),gameName:state.gameName,humanCount:state.humanCount,level:state.level,hostUid:state.hostUid||null,
+        created:Boolean(state?.created),gameName:state.gameName,humanCount:state.humanCount,level:state.level,hostUid:state.hostUid||null,
         round:state.round,gri:state.gri,housePrice:state.housePrice,houseBrownPrice:state.houseBrownPrice,
         stockPrice:state.stockPrice,stockBrownPrice:state.stockBrownPrice,subprime:Boolean(state.subprime),
         crashed:Boolean(state.crashed),ended:Boolean(state.ended),settled:Boolean(state.settled),turnEvent:state.turnEvent||null,
@@ -518,7 +518,8 @@
     function adoptPublicRemote(remote){
       if(!remote?.public || remote.schemaVersion!==SCHEMA_VERSION) return false;
       const pub=remote.public;
-      const next=state||baseState();
+      setStateSafely(state);
+      const next=state;
       const previousPlayers=Array.isArray(next.players) ? next.players : [];
       Object.assign(next,pub);
       const publicPlayers=Array.isArray(pub.players)?pub.players:Object.values(pub.players||{});
@@ -1177,7 +1178,7 @@
         if(state?.created && state.gameId===pub.gameId && Number(pub.version||0)<Number(state.version||0)) return;
         if(!adoptPublicRemote({schemaVersion:SCHEMA_VERSION,public:pub})) return;
         autoRunAIIfReady();
-        if(state.created && activeView !== 'host' && !activeView) lobbyStage='pinLogin';
+        if(Boolean(state?.created) && activeView !== 'host' && !activeView) lobbyStage='pinLogin';
         resumeCandidate=null;startupNotice='';firebaseStatus='已同步';updateFirebaseStatus();render();
         maybeAutoAdvance();
         restoreSessionRoleIfClaimed().then(restored=>{ if(!restored && !activeView && state?.created) render(); });
@@ -1259,7 +1260,8 @@
       {id:'run',phase:'黑天鵝',name:'銀行業擠兌風暴',desc:'銀行家現金不足 1000 萬時立即信用歸零並沒收所有股票。',cls:'danger'}
     ];
 
-    let state, history=[], pendingEvent=null, eventDeck=[], currentLevel=4, toastTimer;
+    let currentLevel=4;
+    let state=createDefaultState(), history=[], pendingEvent=null, eventDeck=[], toastTimer;
     let lobbyStage='entrance', briefingTab=0, pendingLoginRole=null, pendingRoleId=null, pinLoginBusy=false;
     let pendingPeekCommandId='';
     let sessionRestoreBusy=false;
@@ -1382,6 +1384,19 @@
       };
     }
 
+    function createDefaultState(){
+      return baseState();
+    }
+
+    function isStateObject(value){
+      return Boolean(value && typeof value==='object' && !Array.isArray(value));
+    }
+
+    function setStateSafely(candidate){
+      state=isStateObject(candidate) ? candidate : createDefaultState();
+      return state;
+    }
+
     function isManagedAI(p){
       return Boolean(p && (p.isAI ?? p.ai ?? !p.human));
     }
@@ -1447,7 +1462,7 @@
       }
       if(!history.length){ toast('目前沒有可復原的操作'); return; }
       const x = history.pop();
-      state = x.state; pendingEvent = x.pendingEvent; eventDeck = x.eventDeck;
+      setStateSafely(x.state); pendingEvent = x.pendingEvent; eventDeck = Array.isArray(x.eventDeck)?x.eventDeck:[];
       broadcastSync();
       render();
       toast('已復原上一步操作');
@@ -1494,13 +1509,13 @@
     }
 
     function normalizeState(){
-      if(!state) return;
+      if(!isStateObject(state)) setStateSafely(null);
       pendingEvent=normalizePendingEvent(pendingEvent);
       state.schemaVersion=SCHEMA_VERSION;
       if(!state.gameId) state.gameId=makeGameId();
       if(state.version==null || !Number.isFinite(Number(state.version))) state.version=0;
       if(state.createdAt==null) state.createdAt=Date.now();
-      if(!state.created){
+      if(!Boolean(state?.created)){
         activeView = null;
         lobbyStage = 'entrance';
         sessionStorage.removeItem(SESSION_ROLE_KEY);
@@ -3121,7 +3136,7 @@
     function resumeSavedGame(){
       if(!resumeCandidate) return;
       const saved=resumeCandidate;
-      state=saved.state;
+      setStateSafely(saved.state);
       pendingEvent=saved.pendingEvent||null;
       eventDeck=saved.eventDeck||[];
       currentLevel=state.level||saved.currentLevel||currentLevel;
@@ -3537,7 +3552,7 @@
           </div>
           <div class="card" style="margin:0 0 12px;padding:10px 12px;background:#f8fafc;box-shadow:none">
             <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-              <button class="pill-btn" data-host-sync ${!state.created?'disabled':''}>🔗 多裝置同步碼（QR Code 與房號）</button>
+              <button class="pill-btn" data-host-sync ${!Boolean(state?.created)?'disabled':''}>🔗 多裝置同步碼（QR Code 與房號）</button>
               <button class="pill-btn" data-show-all-pins>👁️ 顯示全部 PIN</button>
               <button class="pill-btn" data-switch-lobby>🔄 切換角色視角</button>
               <label class="pill-btn" style="cursor:pointer;display:flex;align-items:center;gap:5px"><input type="checkbox" id="autoAdvanceToggle" ${autoAdvanceEnabled?'checked':''}> ⚡ 全員行動完畢自動推進下一回合</label>
@@ -3615,7 +3630,7 @@
       $('#switchRoleBtn').style.display=roleLocked?'none':'';
       $('#openHostBtn').style.display=roleLocked?'none':'';
       $('#restartBtn').style.display=roleLocked?'none':'';
-      $('#syncModalBtn').disabled=!state.created;
+      $('#syncModalBtn').disabled=!Boolean(state?.created);
       $('#roundStat').textContent = `R${state.round} / 12 (Lv.${currentLevel})`;
       $('#griStat').textContent = `${state.gri} / 20`;
       $('#griBar').style.width = `${Math.min(100, state.gri / 20 * 100)}%`;
@@ -3754,7 +3769,7 @@
     $('#playerReportBtn').onclick = () => {
       const code=$('#reportSyncCode').value.trim();
       if(code && !importAnySync(code)){return;}
-      if(!state || !state.created){toast('尚未找到已建立的戰局，請先由主持人建立戰局或匯入同步碼');return;}
+      if(!isStateObject(state) || !Boolean(state?.created)){toast('尚未找到已建立的戰局，請先由主持人建立戰局或匯入同步碼');return;}
       lobbyStage='briefing';briefingTab=0;pendingLoginRole=null;render();
     };
     $('#manualBtn').onclick = () => openManual();
@@ -3906,7 +3921,7 @@
               currentLevel=savedState.level||p.currentLevel||currentLevel;
             }
           }else{
-            state=p.state; pendingEvent=p.pendingEvent; eventDeck=p.eventDeck||[]; currentLevel=state.level||p.currentLevel||currentLevel; normalizeState();
+            setStateSafely(p.state); pendingEvent=p.pendingEvent; eventDeck=Array.isArray(p.eventDeck)?p.eventDeck:[]; currentLevel=state.level||p.currentLevel||currentLevel; normalizeState();
           }
         }
       } catch(e){}
@@ -3914,12 +3929,12 @@
 
     // 房間網址連線失敗時，若本機仍保有同房號的戰局，先載入本機公開／測試狀態；
     // 私密 PIN 仍只會從主持人私密資料或同一主持人裝置取得，不放進公開同步。
-    if(startupRoom && !loadedShortSync && !state.created){
+    if(startupRoom && !loadedShortSync && !Boolean(state?.created)){
       try{
         const saved=JSON.parse(localStorage.getItem(STORAGE_KEY)||'null');
         const savedState=saved?.state;
         if(savedState?.created && String(savedState.roomId||'').toUpperCase()===String(startupRoom).toUpperCase()){
-          state=savedState;
+          setStateSafely(savedState);
           pendingEvent=saved.pendingEvent||null;
           eventDeck=saved.eventDeck||state.eventDeck||[];
           currentLevel=state.level||saved.currentLevel||currentLevel;
@@ -3930,16 +3945,16 @@
       }catch(e){}
     }
 
-    if(!state){
-      state = baseState();
+    if(!isStateObject(state)){
+      state = createDefaultState();
       eventDeck = buildDeckForPhase(currentLevel, 1);
       log('🌐 系統初始化完成：請六位玩家各自選擇角色視角開始遊戲。');
       broadcastSync();
     }
     normalizeState();
     loadPinLimit();
-    if(state.created && requestedView === 'host' && firebaseAuth?.currentUser?.uid===state.hostUid) activeView = 'host';
-    if(state.created && ((requestedView && requestedView !== 'host') || loadedShortSync || startupRoom) && activeView !== 'host') lobbyStage = 'pinLogin';
+    if(Boolean(state?.created) && requestedView === 'host' && firebaseAuth?.currentUser?.uid===state.hostUid) activeView = 'host';
+    if(Boolean(state?.created) && ((requestedView && requestedView !== 'host') || loadedShortSync || startupRoom) && activeView !== 'host') lobbyStage = 'pinLogin';
     try{ render(); }catch(error){ showFatalError(error); }
     if(resumeCandidate) openResumeChoice();
     if(startupRoom){ connectFirebaseRoom(startupRoom,false); }
