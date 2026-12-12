@@ -29,6 +29,11 @@
     .brand h1{font-size:20px;letter-spacing:.04em;margin:0}
     .brand small{color:#b6c8dc}
     .top-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+    .topbar-toggle{background:#294968;color:#f8fafc;border:1px solid #7290aa;border-radius:8px;padding:7px 10px;font-size:12px;font-weight:800;white-space:nowrap}
+    .mini-bar{display:none;align-items:center;gap:7px;min-height:48px;font-size:11px;font-weight:800;white-space:nowrap}
+    .mini-bar .mini-info{overflow:hidden;text-overflow:ellipsis}
+    .mini-bar .mini-market{color:#b9f6d5;overflow:hidden;text-overflow:ellipsis}
+    .mini-bar .topbar-toggle{margin-left:auto;padding:6px 9px}
     .pill-btn{background:#203b58;color:#e6f1fc;border:1px solid #4e6e8d;border-radius:999px;padding:6px 13px;font-size:12px;font-weight:700}
     .pill-btn.highlight{background:#16a46d;border-color:#16a46d;color:#fff}
     .pill-btn.warn{background:#9a3412;border-color:#c2410c;color:#fff}
@@ -167,6 +172,13 @@
       .metrics-grid{grid-template-columns:repeat(2,1fr)}
       .role-grid,.host-players,.event-box{grid-template-columns:1fr}
     }
+    @media(min-width:769px){.topbar-toggle{display:none}}
+    @media(max-width:768px){
+      .topbar.is-collapsed{padding:0 10px}
+      .topbar.is-collapsed .brand,.topbar.is-collapsed .stats{display:none}
+      .topbar.is-collapsed .mini-bar{display:flex}
+      .topbar.is-collapsed + main{padding-top:14px}
+    }
   </style>
 </head>
 <body>
@@ -176,6 +188,7 @@
         <h1>🌐 崩盤前夜：全球資本戰</h1>
         <small id="viewSubtitle">獨立多視角終極版・六人各自操作（支援多分頁即時同步）</small>
       </div>
+      <button class="topbar-toggle" data-toggle-topbar aria-expanded="true">▲ 收起戰情列</button>
       <div class="top-controls">
         <span id="roundBadge" class="badge safe">● R1 泡沫期</span>
         <button class="pill-btn" id="switchRoleBtn">🔄 切換我的角色視角</button>
@@ -193,6 +206,12 @@
       <div class="stat"><label>房產市價（綠／棕）</label><strong id="housePrice">550／400 萬</strong></div>
       <div class="stat"><label>股票市價（綠／棕）</label><strong id="stockPrice">250／150 萬</strong></div>
       <div class="stat"><label>市場狀態</label><strong id="marketState"><span class="badge safe">✅ 正常交易</span></strong></div>
+    </div>
+    <div class="mini-bar" id="topbarMiniBar" aria-label="精簡戰情列">
+      <span class="mini-info" id="miniRoundGri">R1/12 ｜ GRI 0/20</span>
+      <span class="mini-info" id="miniPrices">房 550/400 ｜ 股 250/150</span>
+      <span class="mini-market" id="miniMarketState">✅ 正常</span>
+      <button class="topbar-toggle" data-toggle-topbar aria-expanded="false">▼ 展開</button>
     </div>
   </header>
 
@@ -665,6 +684,40 @@
 
     function updateFirebaseStatus(){
       document.querySelectorAll('[data-firebase-status]').forEach(el=>{el.textContent=`Firebase：${firebaseStatus}${firebaseRoomId?`｜房間 ${firebaseRoomId}`:''}`;});
+    }
+
+    const TOPBAR_COLLAPSED_KEY='capital_war_v4_topbar_collapsed';
+    function isMobileViewport(){ return window.matchMedia?.('(max-width: 768px)').matches ?? window.innerWidth<=768; }
+    function readTopbarCollapsed(){
+      try{
+        const saved=localStorage.getItem(TOPBAR_COLLAPSED_KEY);
+        if(saved==='1') return true;
+        if(saved==='0') return false;
+      }catch(e){}
+      return isMobileViewport();
+    }
+    function setTopbarCollapsed(collapsed,remember=true){
+      const topbar=document.querySelector('.topbar');
+      if(!topbar) return;
+      const value=Boolean(collapsed && isMobileViewport());
+      topbar.classList.toggle('is-collapsed',value);
+      document.querySelectorAll('[data-toggle-topbar]').forEach(btn=>{
+        btn.setAttribute('aria-expanded',String(!value));
+        btn.textContent=value?'▼ 展開':'▲ 收起戰情列';
+      });
+      if(remember){try{localStorage.setItem(TOPBAR_COLLAPSED_KEY,value?'1':'0');}catch(e){}}
+    }
+    function updateMiniTopbar(){
+      const round=document.getElementById('miniRoundGri');
+      const prices=document.getElementById('miniPrices');
+      const market=document.getElementById('miniMarketState');
+      if(round) round.textContent=`R${state?.round??1}/12 ｜ GRI ${state?.gri??0}/20`;
+      if(prices) prices.textContent=`房 ${Math.round(finiteNumber(state?.housePrice,550))}/${Math.round(finiteNumber(state?.houseBrownPrice,400))} ｜ 股 ${Math.round(finiteNumber(state?.stockPrice,250))}/${Math.round(finiteNumber(state?.stockBrownPrice,150))}`;
+      if(market){
+        const danger=Boolean(state?.crashed||state?.ended||state?.gri>=17);
+        market.textContent=danger?(state?.crashed?'💥 崩盤':'⚠️ 警戒'):'✅ 正常';
+        market.style.color=danger?'#fecaca':'#b9f6d5';
+      }
     }
 
     async function requestHostWakeLock(){
@@ -3672,6 +3725,8 @@
 
       $('#log').innerHTML = (Array.isArray(state.logs)?state.logs:[]).map(x => `<p><time>[R${x.r}]</time>${x.msg}</p>`).join('');
       updateFirebaseStatus();
+      updateMiniTopbar();
+      setTopbarCollapsed(readTopbarCollapsed(),false);
     }
 
     function extractShortCode(text){
@@ -3721,6 +3776,12 @@
     $('#openHostBtn').onclick = () => switchViewWithPrivacy('host');
     $('#restartBtn').onclick = restartGame;
     document.addEventListener('click', e => {
+      const topbarToggle=e.target.closest('[data-toggle-topbar]');
+      if(topbarToggle){
+        const collapsed=!document.querySelector('.topbar')?.classList.contains('is-collapsed');
+        setTopbarCollapsed(collapsed);
+        return;
+      }
       if(e.target.closest('[data-fatal-reload]')){ location.reload(); return; }
       if(e.target.closest('[data-fatal-clear]')){ try{localStorage.clear();sessionStorage.clear();}catch(error){} location.reload(); return; }
       const regenerate = e.target.closest('[data-regenerate-pin]');
@@ -3728,6 +3789,11 @@
         if(!hostOnly()) return;
         regeneratePin(regenerate.dataset.regeneratePin);
       }
+    });
+
+    window.addEventListener('resize',()=>{
+      if(!isMobileViewport()) setTopbarCollapsed(false,false);
+      else setTopbarCollapsed(readTopbarCollapsed(),false);
     });
     $('#hostCreateBtn').onclick = async () => {
       if(resetInProgress) return;
