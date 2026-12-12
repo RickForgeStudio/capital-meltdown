@@ -1280,6 +1280,16 @@
       }
       return value;
     }
+
+    function normalizePendingEvent(ev){
+      if(!ev || ev==='__none__' || (typeof ev==='object' && ev.id==='__none__')) return null;
+      return ev;
+    }
+
+    function cleanEventDeck(deck){
+      return (Array.isArray(deck)?deck:[]).filter(event=>event && event.id!=='__none__' && event.id!=='__empty__');
+    }
+
     const finiteNumber = (n, fallback=0) => Number.isFinite(Number(n)) ? Number(n) : fallback;
     const money = n => `${Math.round(finiteNumber(n,0)).toLocaleString('zh-TW')} 萬`;
     const player = id => state.players.find(p => p.id === id);
