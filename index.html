@@ -416,10 +416,11 @@
       const players=Object.fromEntries((state.players||[]).map(p=>[p.id,publicPlayerSnapshot(p)]));
       return sanitizeFirebaseValue({
         schemaVersion:SCHEMA_VERSION,gameId:state.gameId,version:state.version||0,createdAt:state.createdAt,
-        created:Boolean(state?.created),gameName:state.gameName,humanCount:state.humanCount,level:state.level,hostUid:state.hostUid||null,
+        created:Boolean(state?.created),settingsLocked:Boolean(state?.settingsLocked||state?.created),roomId:state.roomId||null,gameName:state.gameName,humanCount:state.humanCount,level:state.level,hostUid:state.hostUid||null,
         round:state.round,gri:state.gri,housePrice:state.housePrice,houseBrownPrice:state.houseBrownPrice,
         stockPrice:state.stockPrice,stockBrownPrice:state.stockBrownPrice,subprime:Boolean(state.subprime),
         crashed:Boolean(state.crashed),ended:Boolean(state.ended),settled:Boolean(state.settled),turnEvent:state.turnEvent||null,
+        eventDrawn:Boolean(state.eventDrawn),eventApplied:Boolean(state.eventApplied),eventCancelled:Boolean(state.eventCancelled),
         rateCutUsedThisRound:Boolean(state.rateCutUsedThisRound),roundStartPrices:clone(state.roundStartPrices),
         prevHousePrice:state.prevHousePrice,prevStockPrice:state.prevStockPrice,drawnRoles:state.drawnRoles?.length?clone(state.drawnRoles):null,
         roundHistory:state.roundHistory?.length?clone(state.roundHistory):null,logs:state.logs?.length?clone(state.logs):null,players,
@@ -537,6 +538,12 @@
     function adoptPublicRemote(remote){
       if(!remote?.public || remote.schemaVersion!==SCHEMA_VERSION) return false;
       const pub=remote.public;
+      const localRoom=state?.roomId||firebaseRoomId||'';
+      const remoteRoom=pub.roomId||firebaseRoomId||'';
+      const sameRoom=!localRoom||!remoteRoom||String(localRoom).toUpperCase()===String(remoteRoom).toUpperCase();
+      const preserveLocked=Boolean((state?.created||state?.settingsLocked) && sameRoom);
+      const lockedHumanCount=state?.humanCount;
+      const lockedLevel=state?.level ?? currentLevel;
       setStateSafely(state);
       const next=state;
       const previousPlayers=Array.isArray(next.players) ? next.players : [];
@@ -558,7 +565,14 @@
       pendingEvent=normalizePendingEvent(pub.pendingEvent??pub.currentEvent??null);
       state.currentEvent=pub.currentEvent??pendingEvent??null;
       state.eventRevealed=Boolean(pub.eventRevealed||state.currentEvent||pendingEvent);
-      currentLevel=pub.level||remote.currentLevel||currentLevel;
+      if(preserveLocked){
+        next.humanCount=lockedHumanCount;
+        next.level=lockedLevel;
+        next.settingsLocked=true;
+        currentLevel=lockedLevel;
+      }else{
+        currentLevel=pub.level||remote.currentLevel||currentLevel;
+      }
       normalizeState();
       return true;
     }
@@ -775,7 +789,7 @@
       aiQueueTimer=null; autoAIRunning=false; aiQueueToken++;
       pendingActionConfirm=null; pendingMarketOrder=null; pendingLoginRole=null;
       history=[]; pendingEvent=null; eventDeck=[];
-      state=baseState(); state.created=false;
+      state=baseState(); state.created=false; state.settingsLocked=false;
       activeView=null; lobbyStage='entrance';
       sessionStorage.removeItem(SESSION_ROLE_KEY);
       sessionStorage.removeItem(HOST_SESSION_KEY);
@@ -1409,6 +1423,7 @@
         hostUid: null,
         level: currentLevel,
         created: false,
+        settingsLocked: false,
         gameName: '全球資本戰',
         drawnRoles: [],
         humanCount: 6,
@@ -1431,6 +1446,9 @@
         eventDeck: [],
         currentEvent: null,
         eventRevealed: false,
+        eventDrawn: false,
+        eventApplied: false,
+        eventCancelled: false,
         roundHistory: [],
         logs: [],
         players: freshPlayers
@@ -1563,11 +1581,21 @@
 
     function normalizeState(){
       if(!isStateObject(state)) setStateSafely(null);
+      const wasSettingsLocked=Boolean(state.created||state.settingsLocked);
+      const lockedHumanCount=state.humanCount;
+      const lockedLevel=Number.isFinite(Number(state.level)) ? Number(state.level) : currentLevel;
       pendingEvent=normalizePendingEvent(pendingEvent);
       state.schemaVersion=SCHEMA_VERSION;
       if(!state.gameId) state.gameId=makeGameId();
       if(state.version==null || !Number.isFinite(Number(state.version))) state.version=0;
       if(state.createdAt==null) state.createdAt=Date.now();
+      // 建局後設定不可變更；舊存檔若已建立，載入時也一律補上鎖定旗標。
+      state.settingsLocked=wasSettingsLocked;
+      if(wasSettingsLocked){
+        if(Number.isFinite(Number(lockedHumanCount))) state.humanCount=Math.max(4,Math.min(6,Number(lockedHumanCount)));
+        state.level=lockedLevel;
+        currentLevel=lockedLevel;
+      }
       if(!Boolean(state?.created)){
         activeView = null;
         lobbyStage = 'entrance';
@@ -1585,6 +1613,9 @@
       state.prevHousePrice = Math.max(PRICE_FLOOR, finiteNumber(state.prevHousePrice, state.roundStartPrices.house));
       state.prevStockPrice = Math.max(PRICE_FLOOR, finiteNumber(state.prevStockPrice, state.roundStartPrices.stock));
       if(state.rateCutUsedThisRound == null) state.rateCutUsedThisRound = false;
+      if(state.eventDrawn == null) state.eventDrawn=Boolean(state.currentEvent||pendingEvent||state.turnEvent);
+      if(state.eventApplied == null) state.eventApplied=Boolean(state.turnEvent);
+      if(state.eventCancelled == null) state.eventCancelled=state.turnEvent==='cancelled';
       if(!state.roundHistory) state.roundHistory = [];
       if(!state.stagedEventDecks || typeof state.stagedEventDecks!=='object') state.stagedEventDecks = {};
       if(!Array.isArray(state.players)) state.players=roleDefs.map(r=>({...r}));
@@ -1613,7 +1644,7 @@
         if(!Object.keys(p.hidden).length) p.hidden.roleSecret = true;
         if(!Number.isFinite(Number(p.cash))) p.cash = 0;
       });
-      state.level = currentLevel;
+      if(!state.settingsLocked) state.level = currentLevel;
       eventDeck=cleanEventDeck(Array.isArray(eventDeck)?eventDeck:state.eventDeck);
       state.eventDeck=eventDeck;
       state.currentEvent=normalizePendingEvent(state.currentEvent===undefined ? pendingEvent : state.currentEvent);
@@ -1883,6 +1914,7 @@
     }
 
     function setRandomAI(humanCount){
+      if(state?.created || state?.settingsLocked) return false;
       const count = Math.max(4, Math.min(6, Number(humanCount) || 6));
       const priority=['bank','gov','trader','tycoon','middle','scam'];
       const order = fisherYates(state.players.map(p => p.id));
@@ -1894,6 +1926,7 @@
         if(humans.includes(p.id)){p.human=true;p.ai=false;p.isAI=false;}
         else if(aiIds.includes(p.id)){p.human=false;p.ai=true;p.isAI=true;}
       });
+      return true;
     }
 
     function hostOnly(){
@@ -1905,6 +1938,7 @@
     }
 
     async function randomizeAI(){
+      if(state?.created || state?.settingsLocked) return;
       if(!hostOnly() || state.ended) return;
       snapshot();
       setRandomAI($('#lobbyHumanCount')?.value || state.humanCount || 6);
@@ -2529,7 +2563,13 @@
         p.hidden.trumpUsed = true;
         const cancelledName = pendingEvent.name;
         pendingEvent = null;
+        state.currentEvent = null;
+        state.eventDrawn = true;
+        state.eventApplied = false;
+        state.eventCancelled = true;
+        state.eventRevealed = false;
         state.turnEvent = 'cancelled';
+        log(`⚡ 政府官員使用【緊急行政命令】，本回合事件「${cancelledName}」已作廢。`);
       }, '翻開反轉底牌【緊急行政命令】，直接作廢本回合市場事件！');
 
       // 6. 交易員
@@ -2698,6 +2738,7 @@
     function drawEvent(){
       if(activeView!=='host' || !isHostAuthenticated()){ toast('只有已驗證的主持人可以翻開市場事件'); return; }
       if(state.ended || state.crashed){ toast('本局已結束或已崩盤，不能再翻牌'); return; }
+      if(state.eventDrawn){ return; }
       pendingEvent=normalizePendingEvent(pendingEvent);
       if(pendingEvent && !state.turnEvent){ toast('請先套用目前事件卡效果'); return; }
       snapshot();
@@ -2707,6 +2748,9 @@
       state.eventDeck = eventDeck;
       state.currentEvent = pendingEvent;
       state.eventRevealed = true;
+      state.eventDrawn = true;
+      state.eventApplied = false;
+      state.eventCancelled = false;
       log(`🃏 翻開本回合市場事件【${pendingEvent.name}】：${pendingEvent.desc}`);
       broadcastSync();
       render();
@@ -2777,6 +2821,7 @@
     function applyEvent(){
       if(activeView!=='host' || !isHostAuthenticated()){ toast('只有已驗證的主持人可以套用事件'); return; }
       if(state.ended || state.crashed){ toast('本局已結束或已崩盤，不能套用事件'); return; }
+      if(state.eventApplied || state.eventCancelled){ return; }
       pendingEvent=normalizePendingEvent(pendingEvent);
       if(!pendingEvent || state.turnEvent === pendingEvent.id) return;
       snapshot();
@@ -2785,6 +2830,9 @@
       state.currentEvent = e;
       state.eventRevealed = true;
       state.turnEvent = e.id;
+      state.eventDrawn = true;
+      state.eventApplied = true;
+      state.eventCancelled = false;
       const ps = state.players;
 
       if(e.id === 'gift'){ state.housePrice += 100; state.houseBrownPrice += 100; state.gri = Math.min(20, state.gri + 1); state.interestHalf = true; }
@@ -2990,11 +3038,21 @@
       state.rateCutUsedThisRound = false;
       state.players.forEach(p => checkTraderBust(p));
       checkGriThreshold();
+      state.eventApplied = true;
+      state.eventCancelled = false;
       log(`💰 階段一全場自動收付結算完成（銀行實收利息 ${money(interestPool)}）。`);
       broadcastSync();
       render();
       maybeAutoAdvance();
       toast('階段一收付結算完成');
+    }
+
+    // 每個新回合由主持人自動完成步驟 1、2；保留原按鈕供教學檢視與舊存檔相容。
+    function autoStartRoundSteps(){
+      if(activeView!=='host' || !isHostAuthenticated() || !state?.created || state.ended || state.crashed) return false;
+      if(!state.eventDrawn) drawEvent();
+      if(state.eventDrawn && pendingEvent && !state.eventApplied && !state.eventCancelled) applyEvent();
+      return Boolean(state.eventDrawn && (state.eventApplied || state.eventCancelled));
     }
 
     function pendingHumanNames(){
@@ -3055,6 +3113,9 @@
       pendingEvent = null;
       state.currentEvent = null;
       state.eventRevealed = false;
+      state.eventDrawn = false;
+      state.eventApplied = false;
+      state.eventCancelled = false;
       state.settled = false;
       state.rateCutUsedThisRound = false;
       state.middleHalf = false;
@@ -3071,6 +3132,7 @@
         triggerCrash(true);
         return;
       }
+      autoStartRoundSteps();
       broadcastSync();
       render();
     }
@@ -3592,15 +3654,19 @@
     }
 
     function renderHostConsole(){
+      const settingsLocked=Boolean(state?.created||state?.settingsLocked);
+      const settingsControl=settingsLocked
+        ? `<span class="badge dark" style="pointer-events:none;user-select:none">🔒 固定模式：${state.humanCount||6} 位真人 ｜ Lv.${currentLevel}</span>`
+        : `<label style="display:flex;align-items:center;gap:5px;background:#f8fafc;border:1px solid var(--line);border-radius:8px;padding:5px 8px;color:var(--ink);font-size:12px;font-weight:800">真人
+                <select id="hostHumanCount" style="padding:3px;border:1px solid #cbd5e1;border-radius:5px"><option value="4" ${state.humanCount===4?'selected':''}>4 人</option><option value="5" ${state.humanCount===5?'selected':''}>5 人</option><option value="6" ${state.humanCount!==4&&state.humanCount!==5?'selected':''}>6 人</option></select>
+              </label>
+              ${[1,2,3,4].map(lv => `<button class="pill-btn ${currentLevel===lv?'highlight':''}" data-set-lv="${lv}">Lv.${lv}</button>`).join('')}`;
       return `
         <div class="card">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:8px">
             <h2 style="margin:0;font-size:18px">📺 中央戰情室主控台（公開大螢幕）<small style="font-size:12px;color:var(--muted)">｜${state.gameName||'全球資本戰'}</small></h2>
             <div style="display:flex;gap:6px;flex-wrap:wrap">
-              <label style="display:flex;align-items:center;gap:5px;background:#f8fafc;border:1px solid var(--line);border-radius:8px;padding:5px 8px;color:var(--ink);font-size:12px;font-weight:800">真人
-                <select id="hostHumanCount" style="padding:3px;border:1px solid #cbd5e1;border-radius:5px"><option value="4" ${state.humanCount===4?'selected':''}>4 人</option><option value="5" ${state.humanCount===5?'selected':''}>5 人</option><option value="6" ${state.humanCount!==4&&state.humanCount!==5?'selected':''}>6 人</option></select>
-              </label>
-              ${[1,2,3,4].map(lv => `<button class="pill-btn ${currentLevel===lv?'highlight':''}" data-set-lv="${lv}">Lv.${lv}</button>`).join('')}
+              ${settingsControl}
             </div>
           </div>
           <div class="card" style="margin:0 0 12px;padding:10px 12px;background:#f8fafc;box-shadow:none">
@@ -3627,8 +3693,8 @@
               </div>
             `}
             <div class="event-actions">
-              <button class="big-btn blue" id="drawEventBtn" ${state.crashed||state.ended?'disabled':''}>🃏 1. 翻開本回合市場事件卡</button>
-              <button class="big-btn green" id="applyEventBtn" ${!pendingEvent||state.turnEvent===pendingEvent.id||state.crashed||state.ended?'disabled':''}>✅ 2. 套用事件卡效果</button>
+              <button class="big-btn blue" id="drawEventBtn" ${state.eventDrawn||state.crashed||state.ended?'disabled':''}>${state.eventDrawn?'✅ 1. 市場事件卡已自動翻開':'🃏 1. 翻開本回合市場事件卡'}</button>
+              <button class="big-btn green" id="applyEventBtn" ${state.eventApplied||state.eventCancelled||!pendingEvent||state.crashed||state.ended?'disabled':''}>${state.eventApplied?'✅ 2. 事件效果已自動套用':state.eventCancelled?'✅ 2. 事件已作廢':'✅ 2. 套用事件卡效果'}</button>
               <button class="big-btn green" id="settleBtn" ${state.settled||state.crashed||state.ended?'disabled':''}>💰 3. 執行全場自動收付結算</button>
               <button class="big-btn blue" id="advanceBtn" ${state.crashed||state.ended?'disabled':''}>⏭️ 4. 進入下一回合（GRI +1）</button>
             </div>
@@ -3809,10 +3875,16 @@
           updateFirebaseStatus();
         }
         currentLevel=Number($('#lobbyLevel').value);
-        state=baseState();state.created=true;state.hostUid=user.uid;
+        state=baseState();state.hostUid=user.uid;
         state.gameName=$('#lobbyGameName').value.trim()||'全球資本戰';state.humanCount=Number($('#lobbyHumanCount').value);state.drawnRoles=[];
-        state.players.forEach(p=>{p.human=true;p.ai=false;});setRandomAI(state.humanCount);
+        state.players.forEach(p=>{p.human=true;p.ai=false;p.isAI=false;});
+        // 先完成開局前的人數／AI 分配，再鎖定設定，避免鎖定旗標阻擋初始化。
+        setRandomAI(state.humanCount);
+        state.level=currentLevel;
+        state.created=true;
+        state.settingsLocked=true;
         eventDeck=buildDeckForPhase(currentLevel,1);state.eventDeck=eventDeck;pendingEvent=null;history=[];sessionStorage.removeItem(SESSION_ROLE_KEY);activeView='host';lobbyStage='entrance';
+        autoStartRoundSteps();
         log(`📺 主持人建立戰局「${state.gameName}」（Lv.${currentLevel}，${state.humanCount} 位真人）。`);
         render();
         if(oldRef || oldRoomId){
@@ -3845,6 +3917,7 @@
     $('#modalOverlay').onclick = e => { if(e.target.id === 'modalOverlay') closeModal(); };
     document.addEventListener('change', e => {
       if(e.target.id === 'hostHumanCount'){
+        if(state?.created || state?.settingsLocked) return;
         $('#lobbyHumanCount').value = e.target.value;
         randomizeAI();
       }
@@ -3907,6 +3980,7 @@
 
       const lvBtn = e.target.closest('[data-set-lv]');
       if(lvBtn){
+        if(state?.created || state?.settingsLocked) return;
         currentLevel = Number(lvBtn.dataset.setLv);
         state.level = currentLevel;
         eventDeck = buildDeckForPhase(currentLevel, state.round);
