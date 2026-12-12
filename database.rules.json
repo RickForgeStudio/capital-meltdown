@@ -18,6 +18,9 @@
             ".read": "auth != null && root.child('rooms').child($roomId).child('hostUid').val() == auth.uid",
             ".write": "auth != null && (root.child('rooms').child($roomId).child('hostUid').val() == auth.uid || newData.parent().parent().child('hostUid').val() == auth.uid)",
             ".validate": "newData.hasChildren(['roleId', 'game']) && newData.child('roleId').val() == $roleId",
+            "auth": {
+              ".validate": "newData.hasChildren(['pinHash', 'pinSalt']) && !newData.hasChild('pin')"
+            },
             "game": {
               ".read": "auth != null && (root.child('rooms').child($roomId).child('hostUid').val() == auth.uid || root.child('rooms').child($roomId).child('claims').child($roleId).child('uid').val() == auth.uid)",
               ".write": "auth != null && (root.child('rooms').child($roomId).child('hostUid').val() == auth.uid || root.child('rooms').child($roomId).child('claims').child($roleId).child('uid').val() == auth.uid)",
@@ -43,8 +46,8 @@
           ".read": "auth != null && root.child('rooms').child($roomId).child('hostUid').val() == auth.uid",
           "$commandId": {
             ".read": "auth != null && root.child('rooms').child($roomId).child('hostUid').val() == auth.uid",
-            ".write": "auth != null && (root.child('rooms').child($roomId).child('hostUid').val() == auth.uid || (!data.exists() && newData.child('uid').val() == auth.uid && newData.child('status').val() == 'pending' && ((newData.child('type').val() == 'pinLogin' && newData.child('pin').isString() && newData.child('pin').val().matches(/^[0-9]{6}$/)) || (newData.child('type').val() == 'statePatch' && root.child('rooms').child($roomId).child('claims').child(newData.child('roleId').val()).child('uid').val() == auth.uid))))",
-            ".validate": "newData.hasChildren(['uid', 'deviceId', 'status', 'type']) && (newData.child('type').val() == 'pinLogin' || newData.child('type').val() == 'statePatch') && (newData.child('status').val() == 'pending' || newData.child('status').val() == 'approved' || newData.child('status').val() == 'failed')"
+            ".write": "auth != null && (root.child('rooms').child($roomId).child('hostUid').val() == auth.uid || (!data.exists() && newData.child('uid').val() == auth.uid && newData.child('status').val() == 'pending' && newData.child('createdAt').val() == now && ((newData.child('type').val() == 'pinLogin' && newData.child('pin').isString() && newData.child('pin').val().matches(/^[0-9]{4}$/)) || (newData.child('type').val() == 'statePatch' && root.child('rooms').child($roomId).child('claims').child(newData.child('roleId').val()).child('uid').val() == auth.uid))))",
+            ".validate": "newData.hasChildren(['uid', 'deviceId', 'status', 'type']) && newData.child('uid').isString() && newData.child('deviceId').isString() && (newData.child('type').val() == 'pinLogin' || newData.child('type').val() == 'statePatch') && (newData.child('status').val() == 'pending' || newData.child('status').val() == 'approved' || newData.child('status').val() == 'failed')"
           }
         }
       }

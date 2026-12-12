@@ -203,6 +203,7 @@
         <h3>💥 金融海嘯已爆發！進入「崩盤後抄底與底牌結算窗口」</h3>
         <p>持有崩盤底牌的角色（地產大亨【崩盤入手】、中產家庭【危機翻身】）現在可發動底牌抄底！全部操作完畢後，請點擊右側按鈕完成最終排行榜結算。</p>
       </div>
+      <p id="crashPendingRoles" style="margin:0 0 8px;color:#fee2e2">正在檢查尚未表態的角色…</p>
       <button id="finalizeCrashBtn">🏁 完成最終清算並看排行榜</button>
     </div>
 
@@ -290,13 +291,22 @@
     let resetInProgress=false;
     let hostPinDelivery={};
     const hostPinAttempts={};
-    let pinFailCount=0, pinLockUntil=0, inspectCommandBusy=false;
+    let pinFailCount=0, pinLockUntil=0, pinLockTimer=null, inspectCommandBusy=false;
+    let hostCommandQueue=[], hostCommandProcessing=false;
+    let firebaseActionSyncBusy=false;
+    let hostWakeLock=null;
+    let autoAdvanceTimer=null;
+    let autoAdvanceCountdown=0;
+    let autoAdvanceEnabled=true;
     let pendingSyncRoom='', pendingSyncGameId='', pendingSyncVersion=0;
     try{
       if(window.firebase){
         if(!firebase.apps.length) firebase.initializeApp(firebaseConfig);
         firebaseAuth=firebase.auth();
         firebaseDb=firebase.database();
+        firebaseAuth.onAuthStateChanged(user=>{
+          if(user) restoreHostAfterAuth(user).catch(()=>{});
+        });
       }
     }catch(e){ firebaseStatus='Firebase 初始化失敗'; }
 
@@ -328,6 +338,28 @@
       if(firebaseAuth.currentUser) return firebaseAuth.currentUser;
       const result=await firebaseAuth.signInAnonymously();
       return result.user;
+    }
+
+    async function restoreHostAfterAuth(user){
+      if(!user || activeView==='host' || !firebaseDb) return false;
+      let saved=null, roomId='';
+      try{ saved=JSON.parse(sessionStorage.getItem(HOST_SESSION_KEY)||'null'); }catch(e){}
+      roomId=new URLSearchParams(location.search).get('room')||'';
+      if(!roomId){try{roomId=localStorage.getItem(ROOM_STORAGE_KEY)||'';}catch(e){}}
+      roomId=String(roomId||saved?.roomId||'').trim().toUpperCase();
+      if(!roomId) return false;
+      if(!firebaseRoomRef || firebaseRoomId!==roomId) connectFirebaseRoom(roomId,false);
+      if(!firebaseRoomRef) return false;
+      const remoteHostUid=(await firebaseRoomRef.child('public').child('hostUid').once('value')).val();
+      if(remoteHostUid!==user.uid) return false;
+      state=state||baseState();
+      state.hostUid=user.uid;
+      activeView='host';
+      saveHostSession();
+      attachHostFirebaseListeners();
+      listenHostCommands();
+      render();
+      return true;
     }
 
     function isHostAuthenticated(){
@@ -372,8 +404,8 @@
         rateCutUsedThisRound:Boolean(state.rateCutUsedThisRound),roundStartPrices:clone(state.roundStartPrices),
         prevHousePrice:state.prevHousePrice,prevStockPrice:state.prevStockPrice,drawnRoles:state.drawnRoles?.length?clone(state.drawnRoles):null,
         roundHistory:state.roundHistory?.length?clone(state.roundHistory):null,logs:state.logs?.length?clone(state.logs):null,players,
-        currentEvent:clone(state.currentEvent||pendingEvent),eventRevealed:Boolean(state.eventRevealed||pendingEvent),
-        pendingEvent:clone(pendingEvent)
+        currentEvent:clone(normalizePendingEvent(state.currentEvent||pendingEvent)),eventRevealed:Boolean(state.eventRevealed||pendingEvent),
+        pendingEvent:clone(normalizePendingEvent(pendingEvent))
       });
     }
 
@@ -390,10 +422,8 @@
     function assertFirebaseSafe(value,path='payload'){
       if(value===undefined) throw new Error(`Firebase payload contains undefined at ${path}`);
       if(Array.isArray(value)){
-        if(value.length===0) throw new Error(`Firebase payload contains empty array at ${path}`);
         value.forEach((item,index)=>assertFirebaseSafe(item,`${path}[${index}]`));
       }else if(value && typeof value==='object'){
-        if(Object.keys(value).length===0) throw new Error(`Firebase payload contains empty object at ${path}`);
         Object.entries(value).forEach(([key,item])=>assertFirebaseSafe(item,`${path}.${key}`));
       }
       return true;
@@ -402,26 +432,29 @@
     function privateSnapshotForRole(roleId){
       const p=state?.players?.find(x=>x.id===roleId);
       if(!p) return null;
-      return {roleId,
-        auth:{pin:p.pin??null,pinHash:p.pinHash||null,pinSalt:p.pinSalt||null,pinIssuedAt:p.pinIssuedAt||null},
+      const snapshot={roleId,
         game:{blackMoney:p.blackMoney??0,cds:p.cds??0,insurance:p.insurance??0,risk:p.risk??0,resentment:p.resentment??0,
           policy:p.policy??0,foam:p.foam??0,fakeGreenHouse:p.fakeGreenHouse??0,fakeGreenStock:p.fakeGreenStock??0,
           interestStreak:p.interestStreak??0,hidden:sanitizeFirebaseValue(p.hidden||{})}
       };
+      if(p.pinHash && p.pinSalt) snapshot.auth={pinHash:p.pinHash,pinSalt:p.pinSalt};
+      return snapshot;
     }
 
     function privateGameSnapshotForRole(roleId){
       const p=state?.players?.find(x=>x.id===roleId);if(!p) return null;
       return {blackMoney:p.blackMoney??0,cds:p.cds??0,insurance:p.insurance??0,risk:p.risk??0,resentment:p.resentment??0,
         policy:p.policy??0,foam:p.foam??0,fakeGreenHouse:p.fakeGreenHouse??0,fakeGreenStock:p.fakeGreenStock??0,
-        interestStreak:p.interestStreak??0,hidden:sanitizeFirebaseValue(p.hidden||{})};
+        interestStreak:p.interestStreak??0,hidden:sanitizeFirebaseValue({roleSecret:true,...(p.hidden&&typeof p.hidden==='object'?p.hidden:{})})};
     }
 
     function privateSnapshotForHost(){
       if(!state?.players) return {};
+      const stagedEntries=Object.entries(state.stagedEventDecks||{}).filter(([key,deck])=>key!=='__empty'&&Array.isArray(deck)&&deck.length);
+      const stagedEventDecks=stagedEntries.length?Object.fromEntries(stagedEntries):{__empty:true};
       return Object.fromEntries([
         ...state.players.map(p=>[p.id,privateSnapshotForRole(p.id)]),
-        ['host',{roleId:'host',auth:{pinHash:null,pinSalt:null,pinIssuedAt:null},game:{blackMoney:0,cds:0,risk:0,resentment:0,policy:0,foam:0,fakeGreenHouse:0,fakeGreenStock:0,interestStreak:0,hidden:{hostDeck:true},eventDeck:sanitizeFirebaseValue(eventDeck.length?eventDeck:[{id:'__empty__',phase:'',name:'暫無事件',desc:''}]),pendingEvent:sanitizeFirebaseValue(pendingEvent||{id:'__none__',phase:'',name:'尚未翻牌',desc:''})}}]
+        ['host',{roleId:'host',game:{blackMoney:0,cds:0,risk:0,resentment:0,policy:0,foam:0,fakeGreenHouse:0,fakeGreenStock:0,interestStreak:0,hidden:{hostDeck:true},eventDeck:sanitizeFirebaseValue(eventDeck.length?eventDeck:[{id:'__empty__',phase:'',name:'暫無事件',desc:''}]),stagedEventDecks:sanitizeFirebaseValue(stagedEventDecks),pendingEvent:sanitizeFirebaseValue(pendingEvent||{id:'__none__',phase:'',name:'尚未翻牌',desc:''})}}]
       ]);
     }
 
@@ -433,7 +466,7 @@
       });
       if(game.hidden) p.hidden=game.hidden;
       if(secret.auth){
-        p.pin=secret.auth.pin??p.pin??null;p.pinHash=secret.auth.pinHash||null;p.pinSalt=secret.auth.pinSalt||null;p.pinIssuedAt=secret.auth.pinIssuedAt||null;
+        p.pinHash=secret.auth.pinHash||null;p.pinSalt=secret.auth.pinSalt||null;p.pinIssuedAt=secret.auth.pinIssuedAt||null;
       }
     }
 
@@ -443,15 +476,36 @@
         const claim=(await firebaseRoomRef.child('claims').child(roleId).once('value')).val();
         if(!claim || claim.uid!==user.uid) throw new Error('claim-invalid');
       }
-      activeView=roleId;
-      pendingLoginRole=null;
-      pendingRoleId=null;
-      lobbyStage='entrance';
+      const roleObj=player(roleId);
+      if(!roleObj) throw new Error('role-invalid');
+      pendingLoginRole=roleObj;
+      pendingRoleId=roleId;
+      lobbyStage='welcome';
+      activeView=null;
       window.myRoleIndex=state.players.findIndex(p=>p.id===roleId);
       sessionStorage.setItem(SESSION_ROLE_KEY,roleId);
       try{localStorage.setItem(SESSION_ROLE_KEY,roleId);}catch(e){}
-      attachPlayerPrivateListener(roleId);
       render();
+    }
+
+    async function restoreSessionRoleIfClaimed(){
+      if(sessionRestoreBusy || activeView || !firebaseRoomRef || !state?.created) return false;
+      const roleId=sessionStorage.getItem(SESSION_ROLE_KEY);
+      const target=roleId && player(roleId);
+      if(!target || !target.human) return false;
+      sessionRestoreBusy=true;
+      try{
+        const user=await ensureAnonymousAuth();
+        const claim=(await firebaseRoomRef.child('claims').child(roleId).once('value')).val();
+        if(!claim || claim.uid!==user.uid) return false;
+        activeView=roleId;
+        lobbyStage='entrance';
+        window.myRoleIndex=state.players.findIndex(p=>p.id===roleId);
+        attachPlayerPrivateListener(roleId);
+        render();
+        return true;
+      }catch(e){ return false; }
+      finally{ sessionRestoreBusy=false; }
     }
 
     function attachPlayerPrivateListener(roleId){
@@ -481,7 +535,7 @@
         p.ai=p.isAI;
         p.human=!p.isAI;
       });
-      pendingEvent=pub.pendingEvent??pub.currentEvent??null;
+      pendingEvent=normalizePendingEvent(pub.pendingEvent??pub.currentEvent??null);
       state.currentEvent=pub.currentEvent??pendingEvent??null;
       state.eventRevealed=Boolean(pub.eventRevealed||state.currentEvent||pendingEvent);
       currentLevel=pub.level||remote.currentLevel||currentLevel;
@@ -527,39 +581,84 @@
     // 避免多台手機同時操作時把其他玩家的行動狀態覆蓋掉。
     function firebaseTransactionSync(roleId,beforeState,beforePending,beforeDeck){
       if(!firebaseRoomRef || !roleId || roleId==='host') return Promise.resolve(false);
-      const localPublic=sanitizeFirebaseValue(publicSnapshot()), localPlayer=localPublic?.players?.[roleId];
-      if(!localPlayer) return Promise.resolve(false);
+      firebaseActionSyncBusy=true;
+      render();
+      const localPublic=sanitizeFirebaseValue(publicSnapshot()), publicPlayers=localPublic?.players||{}, localPlayer=publicPlayers[roleId];
+      if(!localPlayer){ firebaseActionSyncBusy=false; render(); return Promise.resolve(false); }
       const beforePlayers=Object.fromEntries((beforeState?.players||[]).map(p=>[p.id,publicPlayerSnapshot(p)]));
       const changedPlayers={};
+      const playerKeys=['cash','debt','bankDebt','credit','greenHouse','brownHouse','greenStock','brownStock','mainUsed','freeUsed','shutdownRound'];
       Object.entries(localPublic.players||{}).forEach(([id,current])=>{
-        if(JSON.stringify(beforePlayers[id]||null)!==JSON.stringify(current)) changedPlayers[id]=clone(current);
+        const before=beforePlayers[id]||{};
+        const diff={};
+        playerKeys.forEach(key=>{
+          if(JSON.stringify(before[key])!==JSON.stringify(current[key])) diff[key]=clone(current[key]);
+        });
+        if(Object.keys(diff).length) changedPlayers[id]=diff;
       });
-      const publicKeys=['round','gri','housePrice','houseBrownPrice','stockPrice','stockBrownPrice','subprime','crashed','ended','settled','turnEvent','rateCutUsedThisRound','roundStartPrices','prevHousePrice','prevStockPrice','drawnRoles','roundHistory','logs','pendingEvent','currentEvent','eventRevealed','level'];
+      const deltaFields=[['gri','griDelta'],['housePrice','housePriceDelta'],['houseBrownPrice','houseBrownPriceDelta'],['stockPrice','stockPriceDelta'],['stockBrownPrice','stockBrownPriceDelta']];
+      const publicKeys=['round','subprime','crashed','ended','settled','turnEvent','rateCutUsedThisRound','roundStartPrices','prevHousePrice','prevStockPrice','drawnRoles','roundHistory','logs','pendingEvent','currentEvent','eventRevealed','level'];
       const changed={};
+      deltaFields.forEach(([key,deltaKey])=>{
+        const currentValue=Number(state[key]);
+        const beforeValue=Number(beforeState?.[key]);
+        if(Number.isFinite(currentValue) && Number.isFinite(beforeValue)){
+          const delta=currentValue-beforeValue;
+          if(delta!==0) changed[deltaKey]=delta;
+        }
+      });
       publicKeys.forEach(key=>{
         const currentValue=localPublic[key]===undefined? (key==='pendingEvent'?pendingEvent:state[key]) : localPublic[key];
         const beforeValue=key==='pendingEvent'?beforePending:beforeState?.[key];
         if(JSON.stringify(beforeValue)!==JSON.stringify(currentValue)) changed[key]=clone(currentValue);
       });
       const user=firebaseAuth?.currentUser;
+      const patchCommandId=commandId();
       const beforeLog=beforeState?.logs?.[0], currentLog=state.logs?.[0];
       const patchPayload=sanitizeFirebaseValue({
-        type:'statePatch',uid:user?.uid||'',deviceId:getDeviceId(),roleId,
+        type:'statePatch',commandId:patchCommandId,uid:user?.uid||'',deviceId:getDeviceId(),roleId,
         patch:{global:changed,players:changedPlayers,player:localPlayer,log:JSON.stringify(beforeLog)!==JSON.stringify(currentLog)?currentLog:null},createdAt:firebase.database.ServerValue.TIMESTAMP,status:'pending'
       });
       assertFirebaseSafe(patchPayload,'statePatch');
-      const patchCommand=()=>firebaseRoomRef.child('commands').child(commandId()).set(patchPayload);
-      return patchCommand().then(()=>{
-      const privateData=sanitizeFirebaseValue(privateGameSnapshotForRole(roleId));
-      assertFirebaseSafe(privateData,'privateGameSnapshot');
-        return firebaseRoomRef.child('private').child(roleId).child('game').transaction(remote=>({...remote,...privateData})).then(()=>{
-          render();
-          return true;
-        });
-      }).catch(()=>{
+      const rollback=(message)=>{
+        firebaseActionSyncBusy=false;
+        state=clone(beforeState);
+        pendingEvent=clone(beforePending);
+        eventDeck=clone(beforeDeck);
+        normalizeState();
+        render();
+        toast(message);
         firebaseStatus='同步失敗，請檢查 Firebase Rules';
         updateFirebaseStatus();
         return false;
+      };
+      const resultRef=firebaseRoomRef.child('claimResults').child(user?.uid||'unknown');
+      let settled=false, timeoutId=null;
+      let stopResultListener=()=>{};
+      const resultPromise=new Promise(resolve=>{
+        const finish=(ok,message='')=>{
+          if(settled) return;
+          settled=true;
+          clearTimeout(timeoutId);
+          stopResultListener();
+          resolve({ok,message});
+        };
+        const listener=snap=>{
+          const result=snap.val();
+          if(!result || result.commandId!==patchCommandId || !['approved','failed'].includes(result.status)) return;
+          finish(result.status==='approved',result.message||'');
+        };
+        stopResultListener=()=>resultRef.off('value',listener);
+        resultRef.on('value',listener);
+        timeoutId=setTimeout(()=>finish(false,'同步逾時，已還原本次操作'),15000);
+      });
+      return firebaseRoomRef.child('commands').child(patchCommandId).set(patchPayload).then(()=>{
+        const privateData=sanitizeFirebaseValue(privateGameSnapshotForRole(roleId));
+        assertFirebaseSafe(privateData,'privateGameSnapshot');
+        return firebaseRoomRef.child('private').child(roleId).child('game').update(privateData);
+      }).then(()=>resultPromise).then(result=>result.ok ? (firebaseActionSyncBusy=false,render(),true) : rollback(result.message||'玩家操作同步失敗，已還原本次操作')).catch(()=>{
+        stopResultListener();
+        return rollback('玩家操作同步失敗，已還原本次操作');
       });
     }
 
@@ -567,10 +666,42 @@
       document.querySelectorAll('[data-firebase-status]').forEach(el=>{el.textContent=`Firebase：${firebaseStatus}${firebaseRoomId?`｜房間 ${firebaseRoomId}`:''}`;});
     }
 
+    async function requestHostWakeLock(){
+      if(activeView!=='host' || !navigator.wakeLock?.request) return;
+      try{ hostWakeLock=await navigator.wakeLock.request('screen'); }catch(e){ hostWakeLock=null; }
+    }
+
+    document.addEventListener('visibilitychange',()=>{
+      if(document.visibilityState==='visible' && activeView==='host') requestHostWakeLock();
+    });
+
+    function maybeAutoAdvance(){
+      if(!autoAdvanceEnabled || activeView!=='host' || !state?.settled || state.ended || state.crashed || autoAdvanceTimer || autoAIRunning) return;
+      if(pendingHumanNames().length || pendingAINames().length) return;
+      autoAdvanceCountdown=3;
+      render();
+      autoAdvanceTimer=setInterval(()=>{
+        if(!state?.settled || state.ended || state.crashed || pendingHumanNames().length || pendingAINames().length){ clearInterval(autoAdvanceTimer);autoAdvanceTimer=null;render();return; }
+        autoAdvanceCountdown--;
+        if(autoAdvanceCountdown<=0){ clearInterval(autoAdvanceTimer);autoAdvanceTimer=null;advance();return; }
+        render();
+      },1000);
+    }
+
     function attachHostFirebaseListeners(){
       if(!firebaseRoomRef || activeView!=='host') return;
       if(!firebasePrivateUnsubscribe){
-        firebasePrivateUnsubscribe=snap=>{const all=snap.val()||{};Object.entries(all).forEach(([id,secret])=>{if(id==='host'){eventDeck=secret?.game?.eventDeck||eventDeck;pendingEvent=secret?.game?.pendingEvent??pendingEvent;}else privateStateToPlayer(player(id),secret);});render();};
+        firebasePrivateUnsubscribe=snap=>{const all=snap.val()||{};Object.entries(all).forEach(([id,secret])=>{if(id==='host'){
+          eventDeck=cleanEventDeck(secret?.game?.eventDeck||eventDeck);
+          pendingEvent=normalizePendingEvent(secret?.game?.pendingEvent??pendingEvent);
+          const staged=secret?.game?.stagedEventDecks;
+          if(staged && typeof staged==='object'){
+            const restored=clone(staged);delete restored.__empty;state.stagedEventDecks=restored;
+          }
+        }else{
+          privateStateToPlayer(player(id),secret);
+          const target=player(id);
+        }});render();};
         firebaseRoomRef.child('private').on('value',firebasePrivateUnsubscribe);
       }
       listenHostCommands();
@@ -644,20 +775,29 @@
     function recordPinFailure(){
       pinFailCount++;
       if(pinFailCount>=5){ pinLockUntil=Date.now()+60000; pinFailCount=0; }
-      try{localStorage.setItem(PIN_LIMIT_KEY,JSON.stringify({count:pinFailCount,until:pinLockUntil}));}catch(e){}
+      try{localStorage.setItem(PIN_LIMIT_KEY,JSON.stringify({count:pinFailCount,lockedUntil:pinLockUntil}));}catch(e){}
+      startPinLockCountdown();
+    }
+
+    function startPinLockCountdown(){
+      if(pinLockTimer || pinLockUntil<=Date.now()) return;
+      pinLockTimer=setInterval(()=>{
+        if(Date.now()>=pinLockUntil){clearInterval(pinLockTimer);pinLockTimer=null;loadPinLimit();}
+        if(lobbyStage==='pinLogin') render();
+      },1000);
     }
 
     function loadPinLimit(){
-      try{const x=JSON.parse(localStorage.getItem(PIN_LIMIT_KEY)||'{}');pinFailCount=Number(x.count)||0;pinLockUntil=Number(x.until)||0;}catch(e){}
+      try{const x=JSON.parse(localStorage.getItem(PIN_LIMIT_KEY)||'{}');pinFailCount=Number(x.count)||0;pinLockUntil=Number(x.lockedUntil??x.until)||0;}catch(e){}
+      startPinLockCountdown();
     }
 
     async function submitPinCommand(pin){
       if(!firebaseRoomRef) throw new Error('room-not-connected');
       const user=await ensureAnonymousAuth();
       const id=commandId();
-      // 現有 Rules 對 pinLogin command 仍要求 6 位數；玩家端維持 4 位 PIN，
-      // 傳輸層補兩個 0，主持人驗證時還原前四碼，不改 Rules 也能相容。
-      const wirePin=String(pin).trim().padEnd(6,'0');
+      // PIN 僅以 4 位數純字串送至主持人驗證；成功後指令中的 PIN 會由主持人清除。
+      const wirePin=String(pin).trim();
       const payload=sanitizeFirebaseValue({type:'pinLogin',pin:wirePin,uid:user.uid,deviceId:getDeviceId(),createdAt:firebase.database.ServerValue.TIMESTAMP,status:'pending'});
       assertFirebaseSafe(payload,'pinCommand');
       await firebaseRoomRef.child('commands').child(id).set(payload);
@@ -669,23 +809,44 @@
       firebaseCommandUnsubscribe=snap=>{
         const command=snap.val();
         if(!command || command.status!=='pending') return;
-        if(command.type==='pinLogin') processPinCommand(snap.key,command);
-        if(command.type==='statePatch') processStatePatchCommand(snap.key,command);
+        hostCommandQueue.push({id:snap.key,command});
+        processNextHostCommand();
       };
       firebaseRoomRef.child('commands').on('child_added',firebaseCommandUnsubscribe);
+    }
+
+    async function processNextHostCommand(){
+      if(hostCommandProcessing || !hostCommandQueue.length) return;
+      hostCommandProcessing=true;
+      const item=hostCommandQueue.shift();
+      try{
+        if(item.command.type==='pinLogin') await processPinCommand(item.id,item.command);
+        else if(item.command.type==='statePatch') await processStatePatchCommand(item.id,item.command);
+      }catch(error){
+        console.error('主持人指令處理失敗',error);
+        if(firebaseRoomRef){
+          await firebaseRoomRef.child('commands').child(item.id).update({status:'failed',message:'指令處理失敗',processedAt:firebase.database.ServerValue.TIMESTAMP}).catch(()=>{});
+          if(item.command?.type==='statePatch' && item.command.uid){
+            await firebaseRoomRef.child('claimResults').child(item.command.uid).set({commandId:item.command.commandId||item.id,status:'failed',message:'指令處理失敗'}).catch(()=>{});
+          }
+        }
+      }finally{
+        hostCommandProcessing=false;
+        processNextHostCommand();
+      }
     }
 
     async function processPinCommand(id,command){
       if(!isHostAuthenticated() || !firebaseRoomRef) return;
       const attemptKey=`${command.uid}:${command.deviceId}`;
-      const attempt=hostPinAttempts[attemptKey]||{count:0,until:0};
-      if(Date.now()<attempt.until){
+      const attempt=hostPinAttempts[attemptKey]||{count:0,lockedUntil:0};
+      if(Date.now()<attempt.lockedUntil){
         await firebaseRoomRef.child('commands').child(id).update({pin:null,status:'failed',message:'配對 PIN 無效',processedAt:firebase.database.ServerValue.TIMESTAMP});
         await firebaseRoomRef.child('claimResults').child(command.uid).set({commandId:id,status:'failed',message:'配對 PIN 無效'});
         return;
       }
       const submittedPin=String(command.pin??'').trim();
-      const candidatePin=/^\d{6}$/.test(submittedPin) ? submittedPin.slice(0,4) : submittedPin;
+      const candidatePin=/^\d{4}$/.test(submittedPin) ? submittedPin : '';
       let matched=null;
       for(const p of state.players){
         if(!p.human||!p.pinHash||!p.pinSalt) continue;
@@ -693,17 +854,17 @@
       }
       const cmdRef=firebaseRoomRef.child('commands').child(id);
       const resultRef=firebaseRoomRef.child('claimResults').child(command.uid);
-      if(!matched){attempt.count++;if(attempt.count>=5){attempt.count=0;attempt.until=Date.now()+60000;}hostPinAttempts[attemptKey]=attempt;await cmdRef.update({pin:null,status:'failed',message:'配對 PIN 無效',processedAt:firebase.database.ServerValue.TIMESTAMP});await resultRef.set({commandId:id,status:'failed',message:'配對 PIN 無效'});return;}
+      if(!matched){attempt.count++;if(attempt.count>=5){attempt.count=0;attempt.lockedUntil=Date.now()+60000;}hostPinAttempts[attemptKey]=attempt;await cmdRef.update({pin:null,status:'failed',message:'配對 PIN 無效',processedAt:firebase.database.ServerValue.TIMESTAMP});await resultRef.set({commandId:id,status:'failed',message:'配對 PIN 無效'});return;}
       const claimRef=firebaseRoomRef.child('claims').child(matched.id);
       const claimSnap=await claimRef.once('value'),claim=claimSnap.val();
-      if(claim && (claim.uid!==command.uid || claim.deviceId!==command.deviceId)){attempt.count++;if(attempt.count>=5){attempt.count=0;attempt.until=Date.now()+60000;}hostPinAttempts[attemptKey]=attempt;await cmdRef.update({pin:null,status:'failed',message:'配對 PIN 無效',processedAt:firebase.database.ServerValue.TIMESTAMP});await resultRef.set({commandId:id,status:'failed',message:'配對 PIN 無效'});return;}
+      if(claim && (claim.uid!==command.uid || claim.deviceId!==command.deviceId)){attempt.count++;if(attempt.count>=5){attempt.count=0;attempt.lockedUntil=Date.now()+60000;}hostPinAttempts[attemptKey]=attempt;await cmdRef.update({pin:null,status:'failed',message:'配對 PIN 無效',processedAt:firebase.database.ServerValue.TIMESTAMP});await resultRef.set({commandId:id,status:'failed',message:'配對 PIN 無效'});return;}
       const claimValue=sanitizeFirebaseValue({uid:command.uid,deviceId:command.deviceId,claimedAt:claim?.claimedAt||firebase.database.ServerValue.TIMESTAMP});
       assertFirebaseSafe(claimValue,'claim');
       const claimResult=await claimRef.transaction(current=>{
         if(current && (current.uid!==command.uid || current.deviceId!==command.deviceId)) return;
         return claimValue;
       });
-      if(!claimResult.committed){attempt.count++;if(attempt.count>=5){attempt.count=0;attempt.until=Date.now()+60000;}hostPinAttempts[attemptKey]=attempt;await cmdRef.update({pin:null,status:'failed',message:'配對 PIN 無效',processedAt:firebase.database.ServerValue.TIMESTAMP});await resultRef.set({commandId:id,status:'failed',message:'配對 PIN 無效'});return;}
+      if(!claimResult.committed){attempt.count++;if(attempt.count>=5){attempt.count=0;attempt.lockedUntil=Date.now()+60000;}hostPinAttempts[attemptKey]=attempt;await cmdRef.update({pin:null,status:'failed',message:'配對 PIN 無效',processedAt:firebase.database.ServerValue.TIMESTAMP});await resultRef.set({commandId:id,status:'failed',message:'配對 PIN 無效'});return;}
       delete hostPinAttempts[attemptKey];
       state.drawnRoles=state.drawnRoles||[];
       if(!state.drawnRoles.includes(matched.id)) state.drawnRoles.push(matched.id);
@@ -717,13 +878,34 @@
       if(!isHostAuthenticated() || !firebaseRoomRef || command.type!=='statePatch') return;
       if(command.operation==='peekEvent') return processPeekCommand(id,command);
       if(command.operation==='inspectTarget') return processInspectCommand(id,command);
+      if(['marketTrade','monopoly','subsidy','lend','seize'].includes(command.operation)) return processCentralGameCommand(id,command);
       const claim=(await firebaseRoomRef.child('claims').child(command.roleId).once('value')).val();
       if(!claim || claim.uid!==command.uid || claim.deviceId!==command.deviceId){
-        await firebaseRoomRef.child('commands').child(id).update({status:'failed',message:'操作驗證失敗',processedAt:firebase.database.ServerValue.TIMESTAMP});
+        const message='操作驗證失敗';
+        await firebaseRoomRef.child('commands').child(id).update({status:'failed',message,processedAt:firebase.database.ServerValue.TIMESTAMP});
+        await firebaseRoomRef.child('claimResults').child(command.uid).set({commandId:command.commandId||id,status:'failed',message});
         return;
       }
       const allowed=['round','gri','housePrice','houseBrownPrice','stockPrice','stockBrownPrice','subprime','crashed','ended','settled','turnEvent','rateCutUsedThisRound','roundStartPrices','prevHousePrice','prevStockPrice','drawnRoles','roundHistory','logs','pendingEvent','currentEvent','eventRevealed','level'];
-      Object.entries(command.patch?.global||{}).forEach(([key,value])=>{if(allowed.includes(key) && key!=='logs' && key!=='roundHistory') state[key]=clone(value);});
+      const incomingGlobal=command.patch?.global||{};
+      const safeNumber=(value,min=-Infinity,max=Infinity,fallback)=>{
+        const n=Number(value);
+        return Number.isFinite(n)&&n>=min&&n<=max?n:fallback;
+      };
+      Object.entries(incomingGlobal).forEach(([key,value])=>{
+        const deltaMap={griDelta:'gri',housePriceDelta:'housePrice',houseBrownPriceDelta:'houseBrownPrice',stockPriceDelta:'stockPrice',stockBrownPriceDelta:'stockBrownPrice'};
+        if(deltaMap[key]){
+          const delta=safeNumber(value,-100000,100000,0);
+          const targetKey=deltaMap[key];
+          if(targetKey==='gri') state.gri=Math.max(0,Math.min(20,finiteNumber(state.gri,0)+delta));
+          else state[targetKey]=Math.max(PRICE_FLOOR,finiteNumber(state[targetKey],PRICE_FLOOR)+delta);
+          return;
+        }
+        if(!allowed.includes(key) || key==='logs' || key==='roundHistory' || ['gri','housePrice','houseBrownPrice','stockPrice','stockBrownPrice'].includes(key)) return;
+        else if(['round'].includes(key)) state[key]=safeNumber(value,1,12,state[key]);
+        else if(['crashed','ended','settled','subprime','rateCutUsedThisRound','eventRevealed'].includes(key)) state[key]=Boolean(value);
+        else if(['turnEvent','pendingEvent','currentEvent','level'].includes(key)) state[key]=clone(value);
+      });
       if(command.patch?.log && (!state.logs?.some(x=>x.r===command.patch.log.r && x.msg===command.patch.log.msg))){state.logs=state.logs||[];state.logs.unshift(clone(command.patch.log));state.logs=state.logs.slice(0,80);}
       const target=player(command.roleId);
       const incoming=command.patch?.player||{};
@@ -733,15 +915,67 @@
       Object.entries(command.patch?.players||{}).forEach(([id,incomingPlayer])=>{
         const remotePlayer=player(id);
         if(!remotePlayer || !incomingPlayer) return;
-        publicPlayerKeys.forEach(key=>{if(incomingPlayer[key]!==undefined) remotePlayer[key]=incomingPlayer[key];});
+        publicPlayerKeys.forEach(key=>{
+          if(incomingPlayer[key]===undefined) return;
+          if(['cash','debt','bankDebt'].includes(key)) remotePlayer[key]=Math.max(0,safeNumber(incomingPlayer[key],0,1000000,remotePlayer[key]));
+          else if(key==='credit' && remotePlayer.credit!==undefined) remotePlayer.credit=Math.max(0,Math.min(100,safeNumber(incomingPlayer[key],0,100,remotePlayer.credit)));
+          else if(['greenHouse','brownHouse','greenStock','brownStock'].includes(key)) remotePlayer[key]=Math.max(0,Math.floor(safeNumber(incomingPlayer[key],0,1000,remotePlayer[key])));
+          else if(['mainUsed','freeUsed'].includes(key)) remotePlayer[key]=Boolean(incomingPlayer[key]);
+          else if(key==='shutdownRound') remotePlayer[key]=Math.max(0,Math.floor(safeNumber(incomingPlayer[key],0,1000,remotePlayer[key])));
+        });
       });
       normalizeState();
       checkGriThreshold();
       state.version=(state.version||0)+1;
       await firebaseRoomRef.child('commands').child(id).update({status:'approved',processedAt:firebase.database.ServerValue.TIMESTAMP});
+      await firebaseRoomRef.child('claimResults').child(command.uid).set({commandId:command.commandId||id,status:'approved',message:'操作已同步'});
       firebaseWrite();
       render();
       autoRunAIIfReady();
+    }
+
+    async function processCentralGameCommand(id,command){
+      const claim=(await firebaseRoomRef.child('claims').child(command.roleId).once('value')).val();
+      const resultRef=firebaseRoomRef.child('claimResults').child(command.uid);
+      const fail=async message=>{
+        await firebaseRoomRef.child('commands').child(id).update({status:'failed',message,processedAt:firebase.database.ServerValue.TIMESTAMP}).catch(()=>{});
+        await resultRef.set({commandId:command.commandId||id,status:'failed',message}).catch(()=>{});
+      };
+      const p=player(command.roleId);
+      if(!claim||claim.uid!==command.uid||claim.deviceId!==command.deviceId||!p){return fail('操作驗證失敗');}
+      if(p.mainUsed||p.shutdownRound===state.round){return fail('本回合主要行動已使用或停擺');}
+      let message='';
+      if(command.operation==='marketTrade'){
+        const order=command.order||{}, qty=order.qty||{}, mode=order.mode==='sell'?'sell':'buy';
+        const kinds=['greenHouse','brownHouse','greenStock','brownStock'];
+        const cleanQty=Object.fromEntries(kinds.map(k=>[k,Math.max(0,Math.min(1000,Math.floor(finiteNumber(qty[k],0))))]));
+        const total=kinds.reduce((sum,k)=>sum+cleanQty[k]*assetPrice(k),0);
+        if(!total){return fail('請至少選擇一項資產');}
+        if(mode==='buy'&&p.cash<total){return fail('主持人結算時確認現金不足');}
+        if(mode==='sell'&&kinds.some(k=>(p[k]||0)<cleanQty[k])){return fail('主持人結算時確認持有數量不足');}
+        kinds.forEach(k=>{const n=cleanQty[k];if(!n)return;if(mode==='buy'){p.cash-=n*assetPrice(k);p[k]=(p[k]||0)+n;}else{p[k]-=n;p.cash+=n*assetPrice(k);if(k==='greenHouse')p.fakeGreenHouse=Math.min(p.fakeGreenHouse||0,p.greenHouse||0);if(k==='greenStock')p.fakeGreenStock=Math.min(p.fakeGreenStock||0,p.greenStock||0);}});
+        message=`${mode==='buy'?'買進':'賣出'}市場資產委託已由主持人結算`;
+      }else if(command.operation==='monopoly'){
+        if(p.hidden.ultUsed||((p.greenHouse||0)+(p.brownHouse||0))<7)return fail('地產壟斷條件不符');
+        let collected=0;state.players.forEach(q=>{if(q.id!==p.id){const pay=Math.min(250,q.cash);q.cash-=pay;collected+=pay;}});p.cash+=collected;p.hidden.ultUsed=true;message='地產壟斷已由主持人結算';
+      }else if(command.operation==='subsidy'){
+        if(p.policy<2||p.cash<200)return fail('補助條件不符');
+        const poorest=state.players.filter(q=>q.id!=='gov').sort((a,b)=>a.cash-b.cash)[0];if(!poorest)return fail('找不到補助對象');
+        p.policy-=2;p.cash-=200;poorest.cash+=200;p.resentment=Math.max(0,p.resentment-15);message='補助弱勢已由主持人結算';
+      }else if(command.operation==='lend'){
+        const target=player(command.targetId);if(!target||target.id==='gov'||target.id==='bank'||p.cash<500||target.credit<=0||target.debt+500>debtCeiling(target))return fail('放款條件不符');
+        p.cash-=500;target.cash+=500;target.debt+=500;target.bankDebt=(target.bankDebt||0)+500;target.hidden.everBorrowed=true;message='商業放款已由主持人結算';
+      }else if(command.operation==='seize'){
+        if(p.hidden.trumpUsed)return fail('抵押品沒收已使用');
+        const target=state.players.filter(q=>q.id!=='bank'&&q.debt>0).sort((a,b)=>b.debt-a.debt)[0];if(!target)return fail('目前沒有負債玩家');
+        p.hidden.trumpUsed=true;
+        if((target.greenHouse||0)+(target.brownHouse||0)>0){const brown=target.brownHouse>0;const kind=brown?'brownHouse':'greenHouse';target[kind]--;p[kind]=(p[kind]||0)+1;const amount=Math.min(target.debt,assetPrice(kind));target.debt-=amount;target.bankDebt=Math.max(0,(target.bankDebt||0)-amount);}else{const amount=Math.min(target.debt,500);target.debt-=amount;target.bankDebt=Math.max(0,(target.bankDebt||0)-amount);p.cash+=amount;}
+        message='抵押品沒收已由主持人結算';
+      }
+      p.mainUsed=true;checkGriThreshold();normalizeState();state.version=(state.version||0)+1;log(`✅ ${p.name}${message}`);
+      await firebaseRoomRef.child('commands').child(id).update({status:'approved',processedAt:firebase.database.ServerValue.TIMESTAMP}).catch(()=>{});
+      await resultRef.set({commandId:command.commandId||id,status:'approved',message}).catch(()=>{});
+      await firebaseWrite();render();autoRunAIIfReady();
     }
 
     function applyInspectResult(gov,target){
@@ -774,23 +1008,33 @@
       const gov=player('gov');
       if(inspectCommandBusy || !actionGuard(gov) || !firebaseRoomRef || firebaseStatus!=='已同步') return false;
       inspectCommandBusy=true;
-      const user=await ensureAnonymousAuth();
-      const id=commandId();
-      const payload=sanitizeFirebaseValue({type:'statePatch',operation:'inspectTarget',targetId,uid:user.uid,deviceId:getDeviceId(),roleId:'gov',patch:{player:{id:'gov'}},createdAt:firebase.database.ServerValue.TIMESTAMP,status:'pending'});
-      assertFirebaseSafe(payload,'inspectTargetCommand');
-      await firebaseRoomRef.child('commands').child(id).set(payload);
-      const resultRef=firebaseRoomRef.child('claimResults').child(user.uid);
-      let done=false;
-      const listener=snap=>{
-        const result=snap.val();
-        if(!result || result.commandId!==id) return;
-        done=true;inspectCommandBusy=false;resultRef.off('value',listener);
-        if(result.status==='failed') toast(result.message||'查水表指令失敗');
-        else toast(result.success?'主持人已完成查水表判定':'主持人已判定查錯對象');
-      };
-      resultRef.on('value',listener);
-      setTimeout(()=>{if(!done){inspectCommandBusy=false;resultRef.off('value',listener);}},15000);
-      return true;
+      gov.mainUsed=true;
+      render();
+      try{
+        const user=await ensureAnonymousAuth();
+        const id=commandId();
+        const payload=sanitizeFirebaseValue({type:'statePatch',operation:'inspectTarget',targetId,uid:user.uid,deviceId:getDeviceId(),roleId:'gov',patch:{player:{id:'gov'}},createdAt:firebase.database.ServerValue.TIMESTAMP,status:'pending'});
+        assertFirebaseSafe(payload,'inspectTargetCommand');
+        await firebaseRoomRef.child('commands').child(id).set(payload);
+        const resultRef=firebaseRoomRef.child('claimResults').child(user.uid);
+        let done=false;
+        const listener=snap=>{
+          const result=snap.val();
+          if(!result || result.commandId!==id) return;
+          done=true;inspectCommandBusy=false;resultRef.off('value',listener);
+          if(result.status==='failed'){gov.mainUsed=false;render();toast(result.message||'查水表指令失敗');}
+          else toast(result.success?'主持人已完成查水表判定':'主持人已判定查錯對象');
+        };
+        resultRef.on('value',listener);
+        setTimeout(()=>{if(!done){inspectCommandBusy=false;resultRef.off('value',listener);gov.mainUsed=false;render();toast('查水表指令逾時，已恢復本回合主要行動');}},15000);
+        return true;
+      }catch(error){
+        inspectCommandBusy=false;
+        gov.mainUsed=false;
+        render();
+        toast('查水表指令送出失敗，請確認房間連線');
+        return false;
+      }
     }
 
     async function processInspectCommand(id,command){
@@ -919,12 +1163,12 @@
             lobbyStage='pinLogin';
             try{
               localStorage.removeItem(STORAGE_KEY);
-              sessionStorage.removeItem(SESSION_ROLE_KEY);
             }catch(e){}
             if(!adoptPublicRemote({schemaVersion:SCHEMA_VERSION,public:pub})) return;
             firebaseStatus='已同步';
             updateFirebaseStatus();
             render();
+            restoreSessionRoleIfClaimed().then(restored=>{ if(!restored && !activeView && state?.created) render(); });
             toast('🔄 已同步最新戰局，請輸入新局配對 PIN');
             return;
           }
@@ -935,8 +1179,14 @@
         autoRunAIIfReady();
         if(state.created && activeView !== 'host' && !activeView) lobbyStage='pinLogin';
         resumeCandidate=null;startupNotice='';firebaseStatus='已同步';updateFirebaseStatus();render();
+        maybeAutoAdvance();
+        restoreSessionRoleIfClaimed().then(restored=>{ if(!restored && !activeView && state?.created) render(); });
       };
-      firebaseRoomRef.child('public').on('value',firebasePublicUnsubscribe,()=>{firebaseStatus='同步失敗，請檢查 Firebase Rules';updateFirebaseStatus();});
+      firebaseRoomRef.child('public').on('value',firebasePublicUnsubscribe,()=>{
+        firebaseStatus='同步失敗，請檢查 Firebase Rules';
+        updateFirebaseStatus();
+        render();
+      });
       if(activeView==='host') attachHostFirebaseListeners();
       else if(activeView && activeView!=='host'){
         attachPlayerPrivateListener(activeView);
@@ -1012,6 +1262,7 @@
     let state, history=[], pendingEvent=null, eventDeck=[], currentLevel=4, toastTimer;
     let lobbyStage='entrance', briefingTab=0, pendingLoginRole=null, pendingRoleId=null, pinLoginBusy=false;
     let pendingPeekCommandId='';
+    let sessionRestoreBusy=false;
     // 當前分頁的操作視角：null = 大廳, 'host' = 戰情室主控台, 或 roleId ('tycoon' 等)
     const SESSION_ROLE_KEY='capital_war_v4_my_role';
     const savedRole = sessionStorage.getItem(SESSION_ROLE_KEY);
@@ -1180,6 +1431,10 @@
     }
 
     function restore(){
+      if(activeView!=='host'){
+        toast('復原功能僅限主持人使用');
+        return;
+      }
       if(!history.length){ toast('目前沒有可復原的操作'); return; }
       const x = history.pop();
       state = x.state; pendingEvent = x.pendingEvent; eventDeck = x.eventDeck;
@@ -1195,6 +1450,16 @@
       clearTimeout(toastTimer);
       toastTimer=setTimeout(()=>el.classList.remove('show'),2400);
     }
+
+    function showFatalError(error){
+      const message=String(error?.message||error||'未知錯誤');
+      let box=document.getElementById('fatalError');
+      if(!box){box=document.createElement('div');box.id='fatalError';box.style.cssText='position:fixed;inset:0;z-index:100;background:#edf2f6;display:flex;align-items:center;justify-content:center;padding:20px';document.body.appendChild(box);}
+      box.innerHTML=`<div class="card" style="max-width:620px;width:100%;border-top:6px solid var(--red)"><h2>⚠️ 遊戲畫面發生錯誤</h2><p>畫面無法正常載入，請先嘗試重新整理。</p><pre style="white-space:pre-wrap;background:#fff1f2;color:#9f1239;border-radius:8px;padding:12px;overflow:auto">${message.replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]))}</pre><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="big-btn blue" data-fatal-reload style="width:auto">🔄 重新整理</button><button class="big-btn red" data-fatal-clear style="width:auto">🧹 清除本地存檔並回到大廳（清除 localStorage 並重整）</button></div></div>`;
+    }
+
+    window.addEventListener('error',event=>{ if(event?.error) showFatalError(event.error); });
+    window.addEventListener('unhandledrejection',event=>{ showFatalError(event?.reason||'非同步操作失敗'); });
 
     function totalAssetValue(p){
       return finiteNumber(p.cash,0)
@@ -1220,6 +1485,7 @@
 
     function normalizeState(){
       if(!state) return;
+      pendingEvent=normalizePendingEvent(pendingEvent);
       state.schemaVersion=SCHEMA_VERSION;
       if(!state.gameId) state.gameId=makeGameId();
       if(state.version==null || !Number.isFinite(Number(state.version))) state.version=0;
@@ -1270,9 +1536,10 @@
         if(!Number.isFinite(Number(p.cash))) p.cash = 0;
       });
       state.level = currentLevel;
-      if(!Array.isArray(state.eventDeck)) state.eventDeck = Array.isArray(eventDeck) ? eventDeck : [];
-      if(state.currentEvent === undefined) state.currentEvent = pendingEvent||null;
-      state.eventRevealed = Boolean(state.eventRevealed || state.currentEvent || pendingEvent);
+      eventDeck=cleanEventDeck(Array.isArray(eventDeck)?eventDeck:state.eventDeck);
+      state.eventDeck=eventDeck;
+      state.currentEvent=normalizePendingEvent(state.currentEvent===undefined ? pendingEvent : state.currentEvent);
+      state.eventRevealed = Boolean(state.eventRevealed && (state.currentEvent||pendingEvent));
     }
 
     function secretBonus(p){
@@ -1512,6 +1779,18 @@
       const target=player(roleId),delivery=hostPinDelivery[roleId];
       if(!target?.human || !delivery?.pin || delivery.expiresAt<Date.now()){ regeneratePin(roleId); return; }
       openModal(`<h2>🔑 私下發放配對 PIN</h2><p>請確認目前不是投影畫面，再將此 PIN 交給「${target.name}」。關閉視窗後不會再次顯示。</p><div style="font-size:36px;text-align:center;letter-spacing:8px;padding:18px;background:#f8fafc;border-radius:10px"><b>${delivery.pin}</b></div><div style="text-align:right;margin-top:14px"><button class="big-btn green" data-close-pin-delivery>已完成私下交付</button></div>`);
+    }
+
+    async function copyText(text,successMessage='已複製'){
+      try{
+        if(navigator.clipboard?.writeText) await navigator.clipboard.writeText(text);
+        else{
+          const area=document.createElement('textarea');
+          area.value=text;area.style.position='fixed';area.style.opacity='0';
+          document.body.appendChild(area);area.select();document.execCommand('copy');area.remove();
+        }
+        toast(successMessage);return true;
+      }catch(e){toast('複製失敗，請手動選取文字');return false;}
     }
 
     async function regenerateAllPins(){
@@ -1809,15 +2088,16 @@
       if(currentLevel>=4 && state.gri>=20 && !state.crashed && activeView==='host' && isHostAuthenticated()) triggerCrash(true);
     }
 
-    let pendingActionConfirm=null, pendingMarketOrder=null;
+    let pendingActionConfirm=null, pendingMarketOrder=null, pendingMarketConfirmOrder=null;
     function actionMetrics(p){
       const gov=player('gov'), scam=player('scam');
-      return { cash:p.cash, gri:state.gri, resentment:gov?.resentment ?? null, risk:scam?.risk ?? null, credit:p.credit ?? null };
+      return { cash:p.cash, debt:p.debt ?? 0, netWorth:netWorth(p), gri:state.gri, resentment:gov?.resentment ?? null, risk:scam?.risk ?? null, credit:p.credit ?? null };
     }
 
     function actionPreview(p, fn, desc){
       const originalState=state;
       const originalPlayers=state.players;
+      const originalLogs=state.logs;
       const originalSnapshot=clone(state);
       const originalPending=clone(pendingEvent);
       const originalDeck=clone(eventDeck);
@@ -1825,6 +2105,8 @@
       const before=actionMetrics(p);
       let result, after;
       try{
+        // 試算期間隔離戰報，避免內部 chargeLoss／保險等 log 污染正式戰報。
+        state.logs=[];
         result=fn();
         after=actionMetrics(p);
       }finally{
@@ -1836,6 +2118,7 @@
           Object.assign(originalPlayer,saved);
         });
         originalState.players=originalPlayers;
+        originalState.logs=originalLogs;
         state=originalState;
         pendingEvent=originalPending;
         eventDeck=originalDeck;
@@ -1850,7 +2133,7 @@
         const change=delta===0?'不變':`${sign}${delta}${unit}`;
         return `<div style="display:flex;justify-content:space-between;gap:10px"><span>${label}</span><b>${value} <small style="color:${delta<0?'var(--red)':'var(--green)'}">(${change})</small></b></div>`;
       };
-      return `<div class="card" style="margin-top:12px;background:#f8fafc;color:var(--ink);border-left:4px solid #2563eb"><b>📊 執行前／後試算</b><p style="margin:6px 0;color:var(--muted)">${desc}</p>${metric('合法現金','cash','萬')}${metric('GRI','gri')}${metric('民怨','resentment')}${metric('風險','risk')}${metric('信用','credit')}</div>`;
+      return `<div class="card" style="margin-top:12px;background:#f8fafc;color:var(--ink);border-left:4px solid #2563eb"><b>📊 執行前／後試算</b><p style="margin:6px 0;color:var(--muted)">${desc}</p>${metric('合法現金','cash','萬')}${metric('總負債','debt','萬')}${metric('總淨值','netWorth','萬')}${metric('GRI','gri')}${metric('民怨','resentment')}${metric('風險','risk')}${metric('信用','credit')}</div>`;
     }
 
     function perform(p, fn, desc, { free=false, allowDuringCrash=false, auto=false } = {}){
@@ -1887,9 +2170,9 @@
       execute();
     }
 
-    function openMarketTrade(p){
+    function openMarketTrade(p, savedOrder=null){
       if(!actionGuard(p)) return;
-      pendingMarketOrder={mode:'buy',qty:{greenHouse:0,brownHouse:0,greenStock:0,brownStock:0}};
+      pendingMarketOrder=savedOrder ? clone(savedOrder) : {mode:'buy',qty:{greenHouse:0,brownHouse:0,greenStock:0,brownStock:0}};
       const rows=[['greenHouse','🟢 綠房','house'],['brownHouse','🟤 棕房','house'],['greenStock','🟢 綠股','stock'],['brownStock','🟤 棕股','stock']];
       const renderRows=()=>rows.map(([kind,label])=>`<div class="trade-row" style="display:grid;grid-template-columns:1.5fr .8fr 1fr;gap:8px;align-items:center;margin:8px 0;padding:9px;border:1px solid #cbd5e1;border-radius:8px"><span><b>${label}</b><small style="display:block;color:var(--muted)">${money(assetPrice(kind))}／個｜持有 ${(p[kind]||0)}</small></span><div style="display:flex;align-items:center;gap:4px"><button class="pill-btn" data-market-minus="${kind}" style="padding:4px 8px">−</button><input id="marketQty_${kind}" value="${pendingMarketOrder.qty[kind]}" inputmode="numeric" style="width:55px;text-align:center;padding:5px" readonly><button class="pill-btn" data-market-plus="${kind}" style="padding:4px 8px">＋</button></div><button class="pill-btn" data-market-max="${kind}">MAX</button></div>`).join('');
       const refresh=()=>{const body=$('#marketRows');if(body)body.innerHTML=renderRows();const total=rows.reduce((sum,[kind])=>sum+pendingMarketOrder.qty[kind]*assetPrice(kind),0);const safeTotal=Number.isFinite(total)?Math.max(0,total):0;const sign=pendingMarketOrder.mode==='buy'?-1:1;const cashAfter=finiteNumber(p.cash,0)+sign*safeTotal;const totalEl=$('#marketTotal');if(totalEl)totalEl.textContent=`${pendingMarketOrder.mode==='buy'?'預計支出':'預計收入'} ${money(safeTotal)}｜交易後現金 ${money(cashAfter)}`;};
@@ -1903,11 +2186,36 @@
         if(order.mode==='buy'&&p.cash<total){toast('現金不足，請降低買進數量');return;}
         if(order.mode==='sell'&&selected.some(([kind])=>(p[kind]||0)<order.qty[kind])){toast('持有數量不足，請降低賣出數量');return;}
         closeModal();
+        if(firebaseRoomRef && activeView!=='host') return requestMarketTradeCommand(order).finally(()=>{pendingMarketOrder=null;});
         perform(p,()=>{
           for(const [kind] of selected){const qty=order.qty[kind],value=qty*assetPrice(kind);if(order.mode==='buy'){if(!spend(p,value))return false;p[kind]=(p[kind]||0)+qty;}else{if((p[kind]||0)<qty)return false;p[kind]-=qty;p.cash+=value;if(kind==='greenHouse')p.fakeGreenHouse=Math.min(p.fakeGreenHouse||0,p.greenHouse||0);if(kind==='greenStock')p.fakeGreenStock=Math.min(p.fakeGreenStock||0,p.greenStock||0);}}
         },`${order.mode==='buy'?'買進':'賣出'} ${selected.map(([kind])=>`${order.qty[kind]} 個${kind.includes('House')?'房產':'股票'}`).join('、')}。`);
         pendingMarketOrder=null;
       };
+    }
+
+    function requestMarketTradeCommand(order){
+      if(!firebaseRoomRef || !firebaseAuth?.currentUser) return Promise.reject(new Error('room-not-connected'));
+      const id=commandId();
+      const payload=sanitizeFirebaseValue({type:'statePatch',operation:'marketTrade',commandId:id,uid:firebaseAuth.currentUser.uid,deviceId:getDeviceId(),roleId:activeView,order,createdAt:firebase.database.ServerValue.TIMESTAMP,status:'pending'});
+      assertFirebaseSafe(payload,'marketTradeCommand');
+      return firebaseRoomRef.child('commands').child(id).set(payload).then(()=>watchActionResult(id,'交易委託已同步')).catch(()=>toast('交易委託送出失敗'));
+    }
+
+    function requestCrossRoleCommand(operation,payload={}){
+      if(!firebaseRoomRef || !firebaseAuth?.currentUser) return false;
+      const id=commandId();
+      const command=sanitizeFirebaseValue({type:'statePatch',operation,commandId:id,uid:firebaseAuth.currentUser.uid,deviceId:getDeviceId(),roleId:activeView,...payload,createdAt:firebase.database.ServerValue.TIMESTAMP,status:'pending'});
+      assertFirebaseSafe(command,`${operation}Command`);
+      firebaseActionSyncBusy=true;render();
+      firebaseRoomRef.child('commands').child(id).set(command).then(()=>watchActionResult(id,`${operation} 已同步`)).catch(()=>{firebaseActionSyncBusy=false;render();toast(`${operation} 指令送出失敗`);});
+      return true;
+    }
+
+    function watchActionResult(id,successMessage){
+      const uid=firebaseAuth.currentUser.uid, ref=firebaseRoomRef.child('claimResults').child(uid);let done=false;
+      const listener=snap=>{const result=snap.val();if(!result||result.commandId!==id)return;done=true;ref.off('value',listener);firebaseActionSyncBusy=false;render();toast(result.status==='approved'?successMessage:(result.message||'中央結算失敗'));};
+      ref.on('value',listener);setTimeout(()=>{if(!done){ref.off('value',listener);firebaseActionSyncBusy=false;render();toast('中央結算逾時，請確認主持人連線');}},15000);
     }
 
     function openTycoonHouseAction(p, id){
@@ -1939,6 +2247,8 @@
 
       if(id === 'marketTrade') return openMarketTrade(p);
 
+      if(id === 'passTurn') return perform(p, () => true, '選擇本回合觀望，結束主要行動。');
+
       if(id==='buyHouse' || id==='buyStock' || id==='sellHouse' || id==='sellStock') return openMarketTrade(p);
 
       if(id === 'buyInsurance') return perform(p, ()=>{
@@ -1966,7 +2276,9 @@
       // 2. 地產大亨
       if(id === 'mortgage' || id === 'fireSale') return openTycoonHouseAction(p,id==='mortgage'?'mortgage':'fireSale');
 
-      if(id === 'monopoly') return perform(p, ()=>{
+      if(id === 'monopoly'){
+        if(firebaseRoomRef && activeView===p.id) return requestCrossRoleCommand('monopoly');
+        return perform(p, ()=>{
         if(p.hidden.ultUsed){ toast('本局大絕招已使用過'); return false; }
         if((p.greenHouse||0) + (p.brownHouse||0) < 7){ toast('需持有至少 7 棟房產才能發動'); return false; }
         let collected = 0;
@@ -1979,7 +2291,8 @@
         });
         p.cash += collected;
         p.hidden.ultUsed = true;
-      }, '發動明牌大絕【地產壟斷】！向全場對手徵收最高 250 萬過路費。');
+        }, '發動明牌大絕【地產壟斷】！向全場對手徵收最高 250 萬過路費。');
+      }
 
       if(id === 'halfHouse') return perform(p, ()=>{
         if(p.hidden.trumpUsed){ toast('本局反轉底牌已使用過'); return false; }
@@ -2003,6 +2316,7 @@
         if(p.cash >= 100){ toast('須在現金低於 100 萬時才能發動'); return false; }
         p.cash += 300;
         p.hidden.ultUsed = true;
+        p.hidden.taxExempt = true;
       }, '發動明牌大絕【中產覺醒】，獲得政府與系統補助 300 萬！');
 
       if(id === 'postCrash') return perform(p, ()=>{
@@ -2110,14 +2424,17 @@
         return;
       }
 
-      if(id === 'subsidy') return perform(p, ()=>{
+      if(id === 'subsidy'){
+        if(firebaseRoomRef && activeView===p.id) return requestCrossRoleCommand('subsidy');
+        return perform(p, ()=>{
         if(p.policy < 2){ toast('補助需要 2 點政策點數'); return false; }
         if(!spend(p, 200)) return false;
         p.policy -= 2;
         const poorest = state.players.filter(q => q.id !== 'gov').sort((a,b) => a.cash - b.cash)[0];
         if(poorest) poorest.cash += 200;
         p.resentment = Math.max(0, p.resentment - 15);
-      }, '消耗 2 點政策並自費 200 萬【補助弱勢】，現金已轉交給全場現金最少的玩家，民怨 -15。');
+        }, '消耗 2 點政策並自費 200 萬【補助弱勢】，現金已轉交給全場現金最少的玩家，民怨 -15。');
+      }
 
       if(id === 'bailout') return perform(p, ()=>{
         if(p.hidden.ultUsed){ toast('本局大絕招已使用過'); return false; }
@@ -2159,10 +2476,10 @@
         if(p.hidden.ultUsed){ toast('本局大絕招已使用過'); return false; }
         const n = (p.greenStock||0) + (p.brownStock||0);
         if(!n){ toast('目前手中沒有股票可變現'); return false; }
-        p.cash += (p.greenStock||0) * state.stockPrice + (p.brownStock||0) * state.stockBrownPrice;
+        p.cash += Math.round((p.greenStock||0) * state.stockPrice * 0.9 + (p.brownStock||0) * state.stockBrownPrice * 0.9);
         p.greenStock = 0; p.brownStock = 0; p.fakeGreenStock = 0;
         p.hidden.ultUsed = true;
-      }, '發動明牌大絕【黑天鵝預判】，所有股票以 100% 當前市價瞬間變現！');
+      }, '發動明牌大絕【黑天鵝預判】，所有股票以 90% 當前市價緊急變現（保留 10% 閃電逃頂滑價）！', {free:true});
 
       if(id === 'bearKing') return perform(p, ()=>{
         if(p.hidden.trumpUsed){ toast('本局反轉底牌已使用過'); return false; }
@@ -2202,7 +2519,9 @@
         p.hidden.ultUsed = true;
       }, '發動明牌大絕【大到不能倒】，強迫央行發放 1000 萬緊急紓困金！');
 
-      if(id === 'seize') return perform(p, ()=>{
+      if(id === 'seize'){
+        if(firebaseRoomRef && activeView===p.id) return requestCrossRoleCommand('seize');
+        return perform(p, ()=>{
         if(p.hidden.trumpUsed){ toast('本局反轉底牌已使用過'); return false; }
         const target = state.players.filter(q => q.id !== 'bank' && q.debt > 0).sort((a,b) => b.debt - a.debt)[0];
         if(!target){ toast('目前沒有負債玩家可供沒收抵押品'); return false; }
@@ -2212,13 +2531,17 @@
           if(seizedBrown) target.brownHouse--; else target.greenHouse--;
           const kind = seizedBrown ? 'brownHouse' : 'greenHouse';
           p[kind] = (p[kind]||0) + 1;
-          target.debt = Math.max(0, target.debt - assetPrice(kind));
+          const settledAmount=Math.min(target.debt,assetPrice(kind));
+          target.debt = Math.max(0, target.debt - settledAmount);
+          target.bankDebt = Math.max(0, (target.bankDebt||0) - settledAmount);
         } else {
           const n = Math.min(target.debt, 500);
           target.debt -= n;
+          target.bankDebt = Math.max(0, (target.bankDebt||0) - n);
           p.cash += n;
         }
-      }, '翻開反轉底牌【抵押品沒收】，直接扣押最大債務人的核心抵押資產！');
+        }, '翻開反轉底牌【抵押品沒收】，直接扣押最大債務人的核心抵押資產！');
+      }
     }
 
     // 處理彈窗內的指定目標行動（查水表、銀行放款）
@@ -2267,9 +2590,9 @@
         const gov = player('gov');
         closeModal();
         if(!target || !gov) return;
-        if(firebaseRoomRef && firebaseStatus==='已同步' && activeView==='gov'){
+        if(firebaseRoomRef && activeView==='gov'){
           requestInspectCommand(target.id).catch(()=>toast('查水表指令送出失敗'));
-        }else if(activeView==='gov'){
+        }else if(!firebaseRoomRef && activeView==='gov'){
           perform(gov,()=>applyInspectResult(gov,target),`對 ${target.name} 發動【金融監管・查水表】。`);
         }
         return;
@@ -2280,6 +2603,7 @@
         const target = player(lendBtn.dataset.lendTarget);
         const bank = player('bank');
         closeModal();
+        if(firebaseRoomRef && activeView==='bank') return requestCrossRoleCommand('lend',{targetId:target?.id});
         perform(bank, ()=>{
           if(bank.cash < 500) return false;
           if(target.debt + 500 > debtCeiling(target)){ toast('該玩家已達負債上限，無法再放款'); return false; }
@@ -2296,10 +2620,12 @@
     function drawEvent(){
       if(activeView!=='host' || !isHostAuthenticated()){ toast('只有已驗證的主持人可以翻開市場事件'); return; }
       if(state.ended || state.crashed){ toast('本局已結束或已崩盤，不能再翻牌'); return; }
+      pendingEvent=normalizePendingEvent(pendingEvent);
       if(pendingEvent && !state.turnEvent){ toast('請先套用目前事件卡效果'); return; }
       snapshot();
       if(!eventDeck.length) eventDeck = buildDeckForPhase(currentLevel, state.round);
-      pendingEvent = eventDeck.shift();
+      pendingEvent = normalizePendingEvent(eventDeck.shift());
+      if(!pendingEvent){ toast('目前牌庫沒有可翻開的有效事件'); return; }
       state.eventDeck = eventDeck;
       state.currentEvent = pendingEvent;
       state.eventRevealed = true;
@@ -2312,10 +2638,32 @@
       if(activeView !== 'trader'){ toast('只有【交易員】本人才能發動被動【市場嗅覺】偷看下張事件！'); return; }
       const trader=player('trader');
       if(!actionGuard(trader,true)){ return; }
-      if(!firebaseRoomRef || firebaseStatus!=='已同步'){toast('目前尚未連線主持人房間，無法取得真實牌庫頂端');return;}
+      const beforeState=clone(state);
+      const beforePending=clone(pendingEvent);
+      const beforeDeck=clone(eventDeck);
+      if(!firebaseRoomRef || firebaseStatus==='本機單機模式' || firebaseStatus==='未連線'){
+        let next,nextRound=false;
+        if(state.round===4 || state.round===8){
+          const key=String(state.round+1);
+          state.stagedEventDecks=state.stagedEventDecks||{};
+          if(!Array.isArray(state.stagedEventDecks[key]) || !state.stagedEventDecks[key].length) state.stagedEventDecks[key]=buildDeckForPhase(currentLevel,state.round+1);
+          next=state.stagedEventDecks[key][0];nextRound=true;
+        }else{
+          if(!eventDeck.length) eventDeck=buildDeckForPhase(currentLevel,state.round);
+          next=eventDeck[0];
+        }
+        if(!next){trader.freeUsed=false;render();toast('目前牌庫沒有可偷看的事件');return;}
+        trader.freeUsed=true;
+        broadcastSync(trader.id,beforeState,beforePending,beforeDeck);
+        render();
+        openPeekModal(next,nextRound);
+        return;
+      }
+      if(firebaseStatus!=='已同步'){toast('目前尚未連線主持人房間，無法取得真實牌庫頂端');return;}
       const user=firebaseAuth?.currentUser;
       if(!user){toast('匿名登入尚未完成');return;}
       trader.freeUsed=true;
+      render();
       const id=commandId();pendingPeekCommandId=id;
       const payload=sanitizeFirebaseValue({type:'statePatch',operation:'peekEvent',uid:user.uid,deviceId:getDeviceId(),roleId:'trader',patch:{global:{peek:true},player:{id:'trader'}},createdAt:firebase.database.ServerValue.TIMESTAMP,status:'pending'});
       assertFirebaseSafe(payload,'peekEventCommand');
@@ -2351,9 +2699,11 @@
     function applyEvent(){
       if(activeView!=='host' || !isHostAuthenticated()){ toast('只有已驗證的主持人可以套用事件'); return; }
       if(state.ended || state.crashed){ toast('本局已結束或已崩盤，不能套用事件'); return; }
+      pendingEvent=normalizePendingEvent(pendingEvent);
       if(!pendingEvent || state.turnEvent === pendingEvent.id) return;
       snapshot();
-      const e = pendingEvent;
+      const e = normalizePendingEvent(pendingEvent);
+      if(!e) return;
       state.currentEvent = e;
       state.eventRevealed = true;
       state.turnEvent = e.id;
@@ -2391,6 +2741,7 @@
             const liquidated = remaining > 0 ? forceLiquidate(p, remaining, '次貸違約本金') : 0;
             const settled = cashPaid + liquidated;
             p.debt = Math.max(0, p.debt - settled);
+            p.bankDebt = Math.max(0, (p.bankDebt||0) - settled);
             if(settled < pay && p.credit !== undefined) p.credit = Math.max(0, p.credit - 15);
           }
         });
@@ -2442,6 +2793,7 @@
         openModal(`<h2>⚠️ 尚有玩家未完成主要行動</h2><p>階段一結算前必須確認所有角色已行動。以下角色仍待命：</p><p><b>${pending.join('、')}</b></p><div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px"><button class="big-btn" data-close-confirm>返回</button><button class="big-btn red" data-force-settle>主持人仍要強制結算</button></div>`);
         return;
       }
+      pendingEvent=normalizePendingEvent(pendingEvent);
       if(pendingEvent && state.turnEvent !== pendingEvent.id && !force){
         openModal(`<h2>⚠️ 尚未套用市場事件</h2><p>目前已翻開「${pendingEvent.name}」，但效果尚未套用。確定要跳過事件直接結算嗎？</p><div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px"><button class="big-btn" data-close-confirm>返回</button><button class="big-btn red" data-force-settle>仍要執行結算</button></div>`);
         return;
@@ -2468,7 +2820,7 @@
         const houses = (p.greenHouse||0) + (p.brownHouse||0);
         if(houses > 0){
           p.cash += houses * 100;
-          if(!state.noMaintenance){
+          if(!state.noMaintenance && !(p.id==='middle' && p.hidden.taxExempt)){
             const maintRate = houses >= 5 ? (state.gri >= 15 ? 150 : 100) : (state.gri >= 15 ? 100 : 50);
             const maint = houses * (maintRate + (state.repairFee||0));
             chargeLoss(p, maint, '房產維護費');
@@ -2478,7 +2830,7 @@
         if(p.id === 'gov'){
           p.policy += 2;
           state.players.forEach(q => {
-            if(q.id !== 'gov'){
+            if(q.id !== 'gov' && !(q.id==='middle' && q.hidden.taxExempt)){
               p.cash += chargeLoss(q, 60, '政府收稅');
             }
           });
@@ -2493,7 +2845,7 @@
           checkScamRisk(p);
         }
         // 債務利息結算
-        if(p.id !== 'bank' && p.debt > 0 && p.credit !== undefined){
+        if(p.id !== 'bank' && p.debt > 0 && p.credit !== undefined && !(p.id==='middle' && p.hidden.taxExempt)){
           debtorCount++;
           const bankDebt=Math.min(p.debt,p.bankDebt||0);
           const systemDebt=Math.max(0,p.debt-bankDebt);
@@ -2519,6 +2871,9 @@
         }
       });
 
+      const middle=player('middle');
+      if(middle?.hidden?.taxExempt) middle.hidden.taxExempt=false;
+
       if(currentLevel===1 && state.round===1){
         const beginnerTrader=player('trader');
         if(beginnerTrader){beginnerTrader.cash+=200;log('[大一平衡補償] 交易員獲得新手操作獎金 +200 萬');}
@@ -2542,12 +2897,12 @@
         checkBankReserve(bank);
       }
 
-      if(phase()==='緊縮期' && pendingEvent?.id !== 'hotmoney' && !state.rateCutUsedThisRound){
-        state.housePrice = Math.max(PRICE_FLOOR, state.housePrice - 50);
-        state.houseBrownPrice = Math.max(PRICE_FLOOR, state.houseBrownPrice - 50);
-        state.stockPrice = Math.max(PRICE_FLOOR, state.stockPrice - 50);
-        state.stockBrownPrice = Math.max(PRICE_FLOOR, state.stockBrownPrice - 50);
-        log('📉 緊縮期價格壓力：本回合未降息，綠／棕房股市價各下修 50 萬。');
+      if(phase()==='緊縮期' && state.gri >= 10 && pendingEvent?.id !== 'hotmoney' && !state.rateCutUsedThisRound){
+        state.housePrice = Math.max(PRICE_FLOOR, state.housePrice - 25);
+        state.houseBrownPrice = Math.max(PRICE_FLOOR, state.houseBrownPrice - 25);
+        state.stockPrice = Math.max(PRICE_FLOOR, state.stockPrice - 25);
+        state.stockBrownPrice = Math.max(PRICE_FLOOR, state.stockBrownPrice - 25);
+        log('📉 緊縮期價格壓力：GRI ≥ 10 且本回合未降息，綠／棕房股市價各下修 25 萬。');
       }
 
       state.noMaintenance = false;
@@ -2560,6 +2915,7 @@
       log(`💰 階段一全場自動收付結算完成（銀行實收利息 ${money(interestPool)}）。`);
       broadcastSync();
       render();
+      maybeAutoAdvance();
       toast('階段一收付結算完成');
     }
 
@@ -2623,6 +2979,11 @@
       state.eventRevealed = false;
       state.settled = false;
       state.rateCutUsedThisRound = false;
+      state.middleHalf = false;
+      state.noMaintenance = false;
+      state.repairFee = 0;
+      state.interestHalf = false;
+      state.interestDouble = false;
       state.roundStartPrices = { house: state.housePrice, houseBrown: state.houseBrownPrice, stock: state.stockPrice, stockBrown: state.stockBrownPrice };
       state.eventDeck = eventDeck;
       state.players.forEach(p => { p.mainUsed = false; p.freeUsed = false; });
@@ -2681,7 +3042,7 @@
       if(!state.crashed){ toast('尚未發生金融海嘯，不能進行崩盤最終清算'); return; }
       if(state.ended){ toast('本局已完成最終清算'); return; }
       state.players.filter(p=>!p.human && ['tycoon','middle'].includes(p.id) && !p.hidden.trumpUsed).forEach(ai=>aiAction(ai));
-      const pendingCrashRoles=state.players.filter(p=>p.human && !p.hidden.trumpUsed && ((p.id==='tycoon' && unlocked('halfHouse')) || (p.id==='middle' && unlocked('postCrash'))));
+      const pendingCrashRoles=state.players.filter(p=>p.human && !p.hidden.trumpUsed && ((p.id==='tycoon' && unlocked('halfHouse') && p.cash>=Math.round(state.housePrice*0.5)) || (p.id==='middle' && unlocked('postCrash') && p.cash>=Math.round(state.housePrice*0.7))));
       if(pendingCrashRoles.length && !force){
         openModal(`<h2>⚠️ 崩盤後抄底窗口尚未確認</h2><p>請先確認以下角色已決定是否使用崩盤底牌：</p><p><b>${pendingCrashRoles.map(p=>p.name).join('、')}</b></p><div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px"><button class="big-btn" data-close-confirm>返回窗口</button><button class="big-btn red" data-force-finalize>主持人確認放棄未用底牌並清算</button></div>`);
         return;
@@ -2692,6 +3053,24 @@
       broadcastSync();
       render();
       openRanking(true);
+    }
+
+    function endClassNow(){
+      if(activeView!=='host' || !isHostAuthenticated()){toast('只有主持人可以執行課堂終局結算');return;}
+      if(state.ended){toast('本局已完成終局結算');return;}
+      openModal(`<h2>⏱️ 課堂時間到</h2><p>將立即停止目前回合，依目前合法現金、資產市值、負債與秘密劇本計算排行榜並顯示覆盤圖表。此操作不可反悔。</p><div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px"><button class="big-btn" data-close-confirm>取消</button><button class="big-btn red" data-end-class-confirm>立即終局結算</button></div>`);
+    }
+
+    function finalizeClassNow(){
+      if(activeView!=='host' || !isHostAuthenticated()){toast('只有主持人可以執行課堂終局結算');return;}
+      if(state.ended){toast('本局已完成終局結算');return;}
+      snapshot();
+      recordRoundSnapshot();
+      state.ended=true;
+      log('⏱️ 課堂時間到，主持人立即結束本局並進入終局覆盤。');
+      broadcastSync();
+      render();
+      openRanking(false);
     }
 
     function openRanking(isCrash){
@@ -2771,7 +3150,7 @@
     function manualHTML(tab=0){
       const pages=[
         `<h2>🎯 這局要幹嘛？</h2><p>12 回合全球資本生存戰；GRI 達 20 級會引爆金融海嘯，終局比較合法總淨資產：合法現金 + 房產市值 + 股票市值 − 總負債。</p><p class="badge warn">詐騙集團黑錢不計入終局淨值；完成秘密劇本可獲 600、800、1,000 或 1,500 萬額外獎勵。</p>`,
-        `<h2>🎛️ 數值怎麼操作？</h2><p>信用 80～100 利息 10%、60～79 利息 20%、低於 59 利息 30%、0 分禁借。負債上限為房產與股票市值的 2 倍。保險卡會在事件或紅線扣款時自動抵免最多 300 萬。</p><p>綠色資產在 ESG 事件獲 100 萬補貼；棕色資產繳 50 萬碳稅。</p>`,
+        `<h2>🎛️ 數值怎麼操作？</h2><p>信用 80～100 利息 10%、60～79 利息 20%、低於 59 利息 30%、0 分禁借。負債上限為房產與股票市值的 2 倍。保險卡會在事件或紅線扣款時自動抵免最多 300 萬。</p><p>中產家庭【家庭儲蓄】：存入 500 萬，下回合領回 550 萬（10% 利息）。</p><p>綠色資產在 ESG 事件獲 100 萬補貼；棕色資產繳 50 萬碳稅。</p>`,
         `<h2>👥 六大陣營圖鑑</h2><div class="target-list">${roleDefs.map(r=>`<div class="target-btn"><span>${r.icon} ${r.name}</span><span>${roleStories[r.id].mission}</span></div>`).join('')}</div>`
       ];
       return `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">${['🎯 核心目標','🎛️ 核心指標','👥 陣營圖鑑'].map((x,i)=>`<button class="pill-btn ${tab===i?'highlight':''}" data-manual-tab="${i}">${x}</button>`).join('')}</div>${pages[tab]}<div style="display:flex;justify-content:space-between;margin-top:18px"><button class="big-btn" style="width:auto" data-manual-prev>← 上一頁</button><button class="big-btn" style="width:auto" data-manual-next>下一頁 →</button></div>`;
@@ -2788,7 +3167,7 @@
       const error=$('#rolePinError');
       const pin=input?.value.trim()||'';
       if(Date.now()<pinLockUntil){
-        if(error) error.textContent='PIN 碼錯誤，請稍後再試。';
+        if(error) error.textContent=`PIN 暫時鎖定，請 ${Math.ceil((pinLockUntil-Date.now())/1000)} 秒後再試。`;
         pinLoginBusy=false;if(loginButton) loginButton.disabled=false;return;
       }
       if(!/^\d{4}$/.test(pin)){
@@ -2799,30 +3178,22 @@
         if(loginButton) loginButton.disabled=false;
         return;
       }
-      const localRole=state?.players?.find(p=>p.human && String(p.pin??'').trim()===String(pin).trim());
-      if(localRole && (!firebaseRoomRef || firebaseStatus==='本機單機模式' || firebaseStatus==='未連線')){
-        const matchedIndex=state.players.indexOf(localRole);
-        window.myRoleIndex=matchedIndex;
-        activeView=localRole.id;
-        sessionStorage.setItem(SESSION_ROLE_KEY,localRole.id);
-        try{localStorage.setItem(SESSION_ROLE_KEY,localRole.id);}catch(e){}
-        lobbyStage='entrance';pinLoginBusy=false;render();return;
-      }
-      if(!firebaseRoomRef || (firebaseStatus!=='已同步' && firebaseStatus!=='本機單機模式')){
-        if(error) error.textContent='房間尚未同步，請稍候或確認房號。';
-        pinLoginBusy=false;if(loginButton) loginButton.disabled=false;return;
-      }
-      if(firebaseStatus==='本機單機模式'){
+      const localMode=!firebaseRoomRef || firebaseStatus==='本機單機模式' || firebaseStatus==='未連線';
+      if(localMode){
         const localRole=state?.players?.find(p=>p.human && String(p.pin??'').trim()===String(pin).trim());
         if(!localRole){
           if(error) error.textContent='PIN 碼錯誤，請向主持人確認';
           recordPinFailure();pinLoginBusy=false;if(loginButton) loginButton.disabled=false;return;
         }
         window.myRoleIndex=state.players.indexOf(localRole);
-        activeView=localRole.id;
+        pendingLoginRole=localRole;pendingRoleId=localRole.id;activeView=null;lobbyStage='welcome';
         sessionStorage.setItem(SESSION_ROLE_KEY,localRole.id);
         try{localStorage.setItem(SESSION_ROLE_KEY,localRole.id);}catch(e){}
-        lobbyStage='entrance';pinLoginBusy=false;render();return;
+        pinLoginBusy=false;render();return;
+      }
+      if(firebaseStatus!=='已同步'){
+        if(error) error.textContent='房間尚未同步，請稍候或確認房號。';
+        pinLoginBusy=false;if(loginButton) loginButton.disabled=false;return;
       }
       const finish=(role)=>{
         const roleObj=typeof role==='string'?player(role):role;
@@ -2907,7 +3278,9 @@
       if(lobbyStage==='pinLogin'){
         $('#briefingView').style.display='none';$('#playerLoginView').style.display='block';$('#roleGrid').style.display='none';
         const offline=Boolean(firebaseRoomRef && firebaseStatus!=='已同步' && firebaseStatus!=='本機單機模式');
-        $('#playerLoginView').innerHTML=`<div class="card" style="max-width:520px;margin:0 auto;text-align:center;padding:34px 24px"><div style="font-size:52px">🔑</div><h2>輸入你的專屬配對 PIN 碼</h2><p style="color:var(--muted)">請輸入主持人私下發給你的小組配對 PIN。PIN 只會對應真人角色，AI 角色無法登入。</p><input id="rolePinLogin" inputmode="numeric" autocomplete="one-time-code" maxlength="4" pattern="[0-9]{4}" placeholder="4 位數 PIN" style="font-size:30px;letter-spacing:8px;text-align:center;padding:12px;width:250px;border:2px solid #94a3b8;border-radius:10px"><div style="margin-top:18px;display:flex;justify-content:center;gap:8px;flex-wrap:wrap"><button class="big-btn blue" id="rolePinLoginBtn" ${offline?'disabled':''} style="width:auto">${offline?'⏳ 正在連線至主持人房間...':'🚀 登入我的陣營'}</button></div><p id="rolePinError" style="min-height:22px;margin:14px 0 0;color:var(--red);font-weight:700"></p></div>`;
+        const lockSeconds=Math.max(0,Math.ceil((pinLockUntil-Date.now())/1000));
+        const locked=lockSeconds>0;
+        $('#playerLoginView').innerHTML=`<div class="card" style="max-width:520px;margin:0 auto;text-align:center;padding:34px 24px"><div style="font-size:52px">🔑</div><h2>輸入你的專屬配對 PIN 碼</h2><p style="color:var(--muted)">請輸入主持人私下發給你的小組配對 PIN。PIN 只會對應真人角色，AI 角色無法登入。</p><input id="rolePinLogin" inputmode="numeric" autocomplete="one-time-code" maxlength="4" pattern="[0-9]{4}" placeholder="4 位數 PIN" ${locked?'disabled':''} style="font-size:30px;letter-spacing:8px;text-align:center;padding:12px;width:250px;border:2px solid #94a3b8;border-radius:10px"><div style="margin-top:18px;display:flex;justify-content:center;gap:8px;flex-wrap:wrap"><button class="big-btn blue" id="rolePinLoginBtn" ${offline||locked?'disabled':''} style="width:auto">${locked?`🔒 鎖定中（${lockSeconds} 秒）`:offline?'⏳ 正在連線至主持人房間...':'🚀 登入我的陣營'}</button></div><p id="rolePinError" style="min-height:22px;margin:14px 0 0;color:var(--red);font-weight:700">${locked?`連錯 5 次，請 ${lockSeconds} 秒後再試。`:''}</p></div>`;
         setTimeout(()=>$('#rolePinLogin')?.focus(),0);
         return;
       }
@@ -2968,7 +3341,7 @@
     }
 
     function actionBtn(id, title, sub, cls='', disabled=false){
-      const lock = !unlocked(id);
+      const lock = !unlocked(id) || firebaseActionSyncBusy;
       return `<button class="act-btn ${cls}" data-action="${id}" ${disabled||lock?'disabled':''}>
         <span>${title}${lock?` 🔒(Lv.${requiredLevel(id)})`:''}</span>
         <small>${sub}</small>
@@ -3064,7 +3437,7 @@
           ${actionBtn('cds','🐻 買入 CDS 做空合約','支付 200 萬｜下跌回合理賠 250 萬、崩盤理賠 300 萬','special')}
         `;
         ultimateBtns = `
-          ${actionBtn('predict',`🔥 明牌大絕：黑天鵝預判 ${ultDone?'(已使用)':''}`,'所有股票以 100% 當前市價瞬間變現','ultimate',ultDone)}
+          ${actionBtn('predict',`🔥 明牌大絕：黑天鵝預判 ${ultDone?'(已使用)':''}`,'所有股票以 90% 當前市價緊急變現（保留 10% 滑價）','ultimate',ultDone)}
           ${actionBtn('bearKing',`⚡ 反轉底牌：空頭之王 ${trumpDone?'(已使用)':''}`,'使手中持有的 CDS 做空部位翻倍','trump',trumpDone)}
         `;
       } else if(p.id === 'bank'){
@@ -3120,6 +3493,7 @@
             <h4>📦 通用市場交易與借貸（佔用 1 次主要行動；保險僅在實際損失時自動抵免）</h4>
             <div class="btn-grid">
               ${actionBtn('marketTrade','📦 動作 A：市場交易','自選綠／棕房股與多張數量委託')}
+              ${actionBtn('passTurn','⏭️ 本回合觀望','不進行任何交易或技能，直接結束本回合主要行動')}
               ${actionBtn('buyInsurance','🛡️ 購買保險卡','花費 50 萬｜危急時可理賠 300 萬')}
               ${actionBtn('borrow','💸 向系統借款','借入 500 萬現金（受信用與負債上限約束）')}
               ${actionBtn('repay','💵 償還債務','優先清償現有債務本金')}
@@ -3153,12 +3527,14 @@
           </div>
           <div class="card" style="margin:0 0 12px;padding:10px 12px;background:#f8fafc;box-shadow:none">
             <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-              <button class="pill-btn" data-host-sync>🔗 多裝置同步碼（QR Code 與房號）</button>
+              <button class="pill-btn" data-host-sync ${!state.created?'disabled':''}>🔗 多裝置同步碼（QR Code 與房號）</button>
               <button class="pill-btn" data-show-all-pins>👁️ 顯示全部 PIN</button>
               <button class="pill-btn" data-switch-lobby>🔄 切換角色視角</button>
+              <label class="pill-btn" style="cursor:pointer;display:flex;align-items:center;gap:5px"><input type="checkbox" id="autoAdvanceToggle" ${autoAdvanceEnabled?'checked':''}> ⚡ 全員行動完畢自動推進下一回合</label>
               ${state.humanCount<6?'<button class="pill-btn warn" id="runAllAIBtn">🤖 執行 AI 行動</button>':''}
             </div>
           </div>
+          ${autoAdvanceCountdown>0?`<div class="badge warn" style="display:block;margin:0 0 10px;padding:10px">✅ 全員行動完畢！${autoAdvanceCountdown} 秒後自動推進下一回合...</div>`:''}
           <div class="event-box">
             ${autoAIRunning?'<div class="badge warn" style="display:block;margin-bottom:10px;padding:10px">🤖 AI 正在依序執行本回合決策（每位間隔 800ms），人類操作暫時鎖定。</div>':''}
             ${pendingEvent ? `
@@ -3182,6 +3558,7 @@
           </div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px">
             <button class="big-btn" id="rankingBtn">🏆 查看即時總淨值排行榜</button>
+            <button class="big-btn red" id="classEndBtn">⏱️ 課堂時間到：立即終局結算</button>
             <button class="big-btn red" id="crashBtn" ${currentLevel<4||state.crashed||state.ended||state.gri<20?'disabled':''}>💥 手動觸發 GRI 20 級金融海嘯</button>
           </div>
 
@@ -3205,7 +3582,17 @@
     }
 
     function render(){
-      normalizeState();
+      try{
+        normalizeState();
+        renderUnsafe();
+        if(activeView && !$('#workspace')?.innerHTML?.trim()) throw new Error('主畫面容器為空');
+      }catch(error){
+        console.error('render failed',error);
+        showFatalError(error);
+      }
+    }
+
+    function renderUnsafe(){
       if(activeView && activeView !== 'host' && state && state.players){
         const current = player(activeView);
         if(current && !current.human){
@@ -3218,6 +3605,7 @@
       $('#switchRoleBtn').style.display=roleLocked?'none':'';
       $('#openHostBtn').style.display=roleLocked?'none':'';
       $('#restartBtn').style.display=roleLocked?'none':'';
+      $('#syncModalBtn').disabled=!state.created;
       $('#roundStat').textContent = `R${state.round} / 12 (Lv.${currentLevel})`;
       $('#griStat').textContent = `${state.gri} / 20`;
       $('#griBar').style.width = `${Math.min(100, state.gri / 20 * 100)}%`;
@@ -3229,6 +3617,11 @@
       $('#roundBadge').textContent = state.ended ? '🏁 本局已結束' : `● R${state.round} ${phase()}`;
 
       $('#crashBanner').classList.toggle('show', state.crashed && !state.ended);
+      const crashPendingEl=$('#crashPendingRoles');
+      if(crashPendingEl){
+        const pendingCrashRoles=state.crashed ? state.players.filter(p=>p.human&&!p.hidden.trumpUsed&&((p.id==='tycoon'&&unlocked('halfHouse')&&p.cash>=Math.round(state.housePrice*0.5))||(p.id==='middle'&&unlocked('postCrash')&&p.cash>=Math.round(state.housePrice*0.7)))) : [];
+        crashPendingEl.textContent=pendingCrashRoles.length ? `尚未表態：${pendingCrashRoles.map(p=>p.name).join('、')}。` : '地產大亨與中產家庭皆已表態或無法使用底牌。';
+      }
       const finalizeBtn=$('#finalizeCrashBtn');
       if(finalizeBtn) finalizeBtn.disabled=activeView!=='host' || !state.crashed || state.ended;
 
@@ -3242,6 +3635,7 @@
       $('#gameLayout').style.display = 'grid';
 
       if(activeView === 'host'){
+        requestHostWakeLock();
         $('#viewSubtitle').textContent = '目前視角：📺 中央戰情室主控台（公開大螢幕）';
         $('#workspace').innerHTML = renderHostConsole();
       } else {
@@ -3251,7 +3645,7 @@
         $('#workspace').innerHTML = renderSoloPlayer(me);
       }
 
-      $('#log').innerHTML = state.logs.map(x => `<p><time>[R${x.r}]</time>${x.msg}</p>`).join('');
+      $('#log').innerHTML = (Array.isArray(state.logs)?state.logs:[]).map(x => `<p><time>[R${x.r}]</time>${x.msg}</p>`).join('');
       updateFirebaseStatus();
     }
 
@@ -3287,13 +3681,14 @@
 
     function openFirebaseRoomModal(){
       const roomUrl=publicRoomUrl();
-      openModal(`<h2>🌐 Firebase 即時房間</h2><p style="color:var(--muted)">建立房間後，主持人與六位玩家可用同一組房間碼跨手機即時同步。房間資料會儲存在 Firebase Realtime Database。</p><p id="firebaseModalStatus" data-firebase-status class="badge ${firebaseRoomId?'safe':'warn'}">Firebase：${firebaseStatus}${firebaseRoomId?`｜房間 ${firebaseRoomId}`:''}</p><div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0"><input id="firebaseRoomInput" maxlength="12" value="${firebaseRoomId}" placeholder="輸入 6 位房間碼" style="flex:1;min-width:170px;padding:10px;border:1px solid #cbd5e1;border-radius:8px;text-transform:uppercase"><button class="big-btn green" id="firebaseCreateRoomBtn" style="width:auto">➕ 建立新房間</button><button class="big-btn blue" id="firebaseJoinRoomBtn" style="width:auto">🔗 加入房間</button></div><label style="display:block;font-weight:800;margin-top:12px">公開房間網址（固定 GitHub Pages）</label><textarea id="firebaseRoomUrlBox" readonly style="width:100%;height:56px;font-size:11px;padding:8px;border-radius:8px;border:1px solid #cbd5e1">${roomUrl}</textarea><div style="display:flex;justify-content:center;background:#fff;padding:14px;border-radius:12px;border:1px solid #d7e0e8;margin-top:10px"><div id="firebaseQrBox" aria-label="Firebase 房間 QR Code"></div></div><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><button class="big-btn blue" style="width:auto" id="copyFirebaseUrlBtn">📋 複製公開網址</button><button class="pill-btn highlight" id="refreshFirebaseQrBtn">🔄 重新整理 QR</button></div><p style="font-size:12px;color:var(--muted);margin-bottom:0">玩家掃描後會自動加入此房間；若尚未建立房間，請先由主持人按「建立新房間」。</p>`);
-      const refresh=()=>{const url=publicRoomUrl($('#firebaseRoomInput')?.value.trim().toUpperCase()||firebaseRoomId);$('#firebaseRoomUrlBox').value=url;renderQrCode(url,'firebaseQrBox');updateFirebaseStatus();};
+      const isHostView=activeView==='host';
+      openModal(`<h2>🌐 Firebase 即時房間</h2><p style="color:var(--muted)">${isHostView?'建立房間後，主持人與六位玩家可用同一組房間碼跨手機即時同步。':'輸入主持人提供的房間碼加入既有戰局。玩家端不能建立新房間。'}</p><p id="firebaseModalStatus" data-firebase-status class="badge ${firebaseRoomId?'safe':'warn'}">Firebase：${firebaseStatus}${firebaseRoomId?`｜房間 ${firebaseRoomId}`:''}</p><div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0"><input id="firebaseRoomInput" maxlength="12" value="${firebaseRoomId}" placeholder="輸入 6 位房間碼" style="flex:1;min-width:170px;padding:10px;border:1px solid #cbd5e1;border-radius:8px;text-transform:uppercase">${isHostView?'<button class="big-btn green" id="firebaseCreateRoomBtn" style="width:auto">➕ 建立新房間</button>':''}<button class="big-btn blue" id="firebaseJoinRoomBtn" style="width:auto">🔗 加入房間</button></div>${isHostView?`<label style="display:block;font-weight:800;margin-top:12px">公開房間網址（固定 GitHub Pages）</label><textarea id="firebaseRoomUrlBox" readonly style="width:100%;height:56px;font-size:11px;padding:8px;border-radius:8px;border:1px solid #cbd5e1">${roomUrl}</textarea><div style="display:flex;justify-content:center;background:#fff;padding:14px;border-radius:12px;border:1px solid #d7e0e8;margin-top:10px"><div id="firebaseQrBox" aria-label="Firebase 房間 QR Code"></div></div><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><button class="big-btn blue" style="width:auto" id="copyFirebaseUrlBtn">📋 複製公開網址</button><button class="pill-btn highlight" id="refreshFirebaseQrBtn">🔄 重新整理 QR</button></div>`:''}<p style="font-size:12px;color:var(--muted);margin-bottom:0">玩家掃描後會自動加入此房間；請使用主持人提供的房間碼。</p>`);
+      const refresh=()=>{const url=publicRoomUrl($('#firebaseRoomInput')?.value.trim().toUpperCase()||firebaseRoomId);if($('#firebaseRoomUrlBox'))$('#firebaseRoomUrlBox').value=url;if($('#firebaseQrBox'))renderQrCode(url,'firebaseQrBox');updateFirebaseStatus();};
       refresh();
-      $('#firebaseCreateRoomBtn').onclick=()=>{if(createFirebaseRoom()){$('#firebaseRoomInput').value=firebaseRoomId;refresh();}};
+      if($('#firebaseCreateRoomBtn')) $('#firebaseCreateRoomBtn').onclick=()=>{if(createFirebaseRoom()){$('#firebaseRoomInput').value=firebaseRoomId;refresh();}};
       $('#firebaseJoinRoomBtn').onclick=()=>{const id=$('#firebaseRoomInput').value.trim();if(connectFirebaseRoom(id,false)){refresh();toast(`已加入 Firebase 房間 ${id.toUpperCase()}`);}};
-      $('#copyFirebaseUrlBtn').onclick=()=>{navigator.clipboard?.writeText($('#firebaseRoomUrlBox').value);toast('已複製 Firebase 公開房間網址');};
-      $('#refreshFirebaseQrBtn').onclick=()=>{refresh();toast('QR Code 已更新');};
+      if($('#copyFirebaseUrlBtn')) $('#copyFirebaseUrlBtn').onclick=()=>{navigator.clipboard?.writeText($('#firebaseRoomUrlBox').value);toast('已複製 Firebase 公開房間網址');};
+      if($('#refreshFirebaseQrBtn')) $('#refreshFirebaseQrBtn').onclick=()=>{refresh();toast('QR Code 已更新');};
     }
 
     // --- 事件綁定 ---
@@ -3301,6 +3696,8 @@
     $('#openHostBtn').onclick = () => switchViewWithPrivacy('host');
     $('#restartBtn').onclick = restartGame;
     document.addEventListener('click', e => {
+      if(e.target.closest('[data-fatal-reload]')){ location.reload(); return; }
+      if(e.target.closest('[data-fatal-clear]')){ try{localStorage.clear();sessionStorage.clear();}catch(error){} location.reload(); return; }
       const regenerate = e.target.closest('[data-regenerate-pin]');
       if(regenerate){
         if(!hostOnly()) return;
@@ -3360,17 +3757,39 @@
         $('#lobbyHumanCount').value = e.target.value;
         randomizeAI();
       }
+      if(e.target.id === 'autoAdvanceToggle'){
+        autoAdvanceEnabled=e.target.checked;
+        if(!autoAdvanceEnabled && autoAdvanceTimer){clearInterval(autoAdvanceTimer);autoAdvanceTimer=null;autoAdvanceCountdown=0;}
+        render();
+        if(autoAdvanceEnabled) maybeAutoAdvance();
+      }
     });
 
     // 多裝置手動同步碼（給不同手機/電腦傳遞戰局狀態用）
     $('#firebaseRoomBtn').onclick = openFirebaseRoomModal;
-    $('#syncModalBtn').onclick = openSyncModal;
+    $('#syncModalBtn').onclick = () => {
+      if(!state?.created){toast('尚未建立戰局，暫無可用同步碼');return;}
+      openSyncModal();
+    };
 
     document.addEventListener('click', e => {
       if(e.target.closest('[data-show-all-pins]')){
         if(!hostOnly()) return;
-        const rows=state.players.map(p=>`${p.icon} ${p.name}（${p.human?'真人':'AI'}）：<b>${p.pin||hostPinDelivery[p.id]?.pin||'請重新建立戰局'}</b>`).join('<br>');
-        openModal(`<h2>👁️ 六大陣營配對 PIN</h2><p style="color:var(--muted)">請勿將此畫面投影給玩家；AI PIN 僅供主持人識別，不能登入。</p><div class="card">${rows}</div>`);
+        const rows=state.players.map(p=>{
+          const pin=p.pin||hostPinDelivery[p.id]?.pin||'';
+          return `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid var(--line)"><span>${p.icon} ${p.name}（${p.human?'真人':'AI'}）：<b>${p.human?(pin||'請重新建立戰局'):'不配置 PIN'}</b></span>${p.human&&pin?`<button class="pill-btn" data-copy-invite="${p.id}" style="padding:4px 8px;font-size:11px">📋 複製邀請訊息</button>`:''}</div>`;
+        }).join('');
+        openModal(`<h2>👁️ 六大陣營配對 PIN</h2><p style="color:var(--muted)">請勿將此畫面投影給玩家；PIN 僅供主持人私下發放。</p><div class="card">${rows}</div>`);
+        return;
+      }
+      if(e.target.closest('[data-host-sync]') && !state?.created){toast('尚未建立戰局，暫無可用同步碼');return;}
+      const copyInvite=e.target.closest('[data-copy-invite]');
+      if(copyInvite){
+        if(!hostOnly()) return;
+        const target=player(copyInvite.dataset.copyInvite);
+        const pin=target?.pin||hostPinDelivery[target?.id]?.pin;
+        if(!target?.human||!pin){toast('找不到有效的真人配對 PIN');return;}
+        copyText(`${target.icon} ${target.name}｜《崩盤前夜：全球資本戰》玩家報到\n房間：${firebaseRoomId||'請向主持人索取房間碼'}\n配對 PIN：${pin}\n請勿轉發給其他組別。`,'已複製玩家邀請訊息');
         return;
       }
       if(e.target.closest('[data-host-sync]')){openSyncModal();return;}
@@ -3415,7 +3834,13 @@
         if(action) action();
         return;
       }
-      if(e.target.closest('[data-cancel-action]')){ pendingActionConfirm=null; pendingMarketOrder=null; closeModal(); return; }
+      if(e.target.closest('[data-cancel-action]')){
+        const savedMarketOrder=pendingMarketOrder ? clone(pendingMarketOrder) : null;
+        const wasMarket=Boolean(savedMarketOrder);
+        pendingActionConfirm=null; pendingMarketOrder=null; closeModal();
+        if(wasMarket && activeView && activeView!=='host') openMarketTrade(player(activeView),savedMarketOrder);
+        return;
+      }
       if(e.target.closest('[data-close-confirm]')) return closeModal();
       if(e.target.closest('[data-restart-confirm]')) return resetWholeGame();
       if(e.target.closest('[data-resume-game]')) return resumeSavedGame();
@@ -3423,7 +3848,9 @@
       if(e.target.closest('[data-force-settle]')){ closeModal(); return settle(true); }
       if(e.target.closest('[data-force-advance]')){ closeModal(); return advance(true); }
       if(e.target.closest('[data-force-finalize]')){ closeModal(); return finalizeCrash(true); }
+      if(e.target.closest('[data-end-class-confirm]')){ closeModal(); return finalizeClassNow(); }
       if(e.target.id === 'rankingBtn') return openRanking(false);
+      if(e.target.id === 'classEndBtn') return endClassNow();
       if(e.target.id === 'crashBtn') return triggerCrash(false);
 
       const actBtn = e.target.closest('[data-action]');
@@ -3441,9 +3868,6 @@
     let startupRoom=new URLSearchParams(location.search).get('room');
     if(!startupRoom){try{startupRoom=localStorage.getItem(ROOM_STORAGE_KEY)||'';}catch(e){}}
     if(startupRoom || startupShortCode){
-      try{
-        sessionStorage.removeItem(SESSION_ROLE_KEY);
-      }catch(e){}
       activeView=null;
       lobbyStage='pinLogin';
       history=[];
@@ -3504,11 +3928,12 @@
     }
     normalizeState();
     loadPinLimit();
-    if(state.created && requestedView === 'host' && state.hostUid && firebaseAuth?.currentUser?.uid===state.hostUid) activeView = 'host';
+    if(state.created && requestedView === 'host' && firebaseAuth?.currentUser?.uid===state.hostUid) activeView = 'host';
     if(state.created && ((requestedView && requestedView !== 'host') || loadedShortSync || startupRoom) && activeView !== 'host') lobbyStage = 'pinLogin';
-    render();
+    try{ render(); }catch(error){ showFatalError(error); }
     if(resumeCandidate) openResumeChoice();
     if(startupRoom){ connectFirebaseRoom(startupRoom,false); }
+    if(firebaseAuth?.currentUser) restoreHostAfterAuth(firebaseAuth.currentUser).catch(()=>{});
   })();
   </script>
 </body>
