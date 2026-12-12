@@ -474,7 +474,7 @@
       const stagedEventDecks=stagedEntries.length?Object.fromEntries(stagedEntries):{__empty:true};
       return Object.fromEntries([
         ...state.players.map(p=>[p.id,privateSnapshotForRole(p.id)]),
-        ['host',{roleId:'host',game:{blackMoney:0,cds:0,risk:0,resentment:0,policy:0,foam:0,fakeGreenHouse:0,fakeGreenStock:0,interestStreak:0,hidden:{hostDeck:true},eventDeck:sanitizeFirebaseValue(eventDeck.length?eventDeck:[{id:'__empty__',phase:'',name:'暫無事件',desc:''}]),stagedEventDecks:sanitizeFirebaseValue(stagedEventDecks),pendingEvent:sanitizeFirebaseValue(pendingEvent||{id:'__none__',phase:'',name:'尚未翻牌',desc:''})}}]
+        ['host',{roleId:'host',game:{blackMoney:0,cds:0,risk:0,resentment:0,policy:0,foam:0,fakeGreenHouse:0,fakeGreenStock:0,interestStreak:0,hidden:{hostDeck:true},eventDeck:sanitizeFirebaseValue(eventDeck.length?eventDeck:[{id:'__empty__',phase:'',name:'暫無事件',desc:''}]),stagedEventDecks:sanitizeFirebaseValue(stagedEventDecks),pendingEvent:sanitizeFirebaseValue(pendingEvent||{id:'__none__',phase:'',name:'尚未翻牌',desc:''}),eventEffectLedger:sanitizeFirebaseValue(state.eventEffectLedger||{__empty:true})}}]
       ]);
     }
 
@@ -766,6 +766,8 @@
           if(staged && typeof staged==='object'){
             const restored=clone(staged);delete restored.__empty;state.stagedEventDecks=restored;
           }
+          const ledger=secret?.game?.eventEffectLedger;
+          state.eventEffectLedger=ledger&&typeof ledger==='object'&&!ledger.__empty?clone(ledger):null;
         }else{
           privateStateToPlayer(player(id),secret);
           const target=player(id);
@@ -1449,6 +1451,8 @@
         eventDrawn: false,
         eventApplied: false,
         eventCancelled: false,
+        eventEffectSnapshot: null,
+        eventEffectLedger: null,
         roundHistory: [],
         logs: [],
         players: freshPlayers
@@ -1481,6 +1485,12 @@
       if(channel) channel.postMessage({ type: 'SYNC', payload });
       if(activeView==='host') firebaseWrite();
       else if(actorId) firebaseTransactionSync(actorId,beforeState,beforePending,beforeDeck);
+    }
+
+    // 統一的狀態保存入口，沿用既有 localStorage、BroadcastChannel 與 Firebase 同步。
+    function save(){
+      broadcastSync();
+      render();
     }
 
     if(channel){
@@ -1973,7 +1983,7 @@
     }
     function aiLend(p,target){perform(p,()=>{if(p.cash<500||target.debt+500>debtCeiling(target))return false;p.cash-=500;target.cash+=500;target.debt+=500;target.bankDebt=(target.bankDebt||0)+500;target.hidden.everBorrowed=true;},`Utility AI 放款給 ${target.name} 500 萬（利率 15%）。`,{auto:true});}
     function aiInspect(p,target){perform(p,()=>{if(p.policy<3)return false;p.policy-=3;const fake=(target.fakeGreenHouse||0)+(target.fakeGreenStock||0);if(fake){target.brownHouse=(target.brownHouse||0)+(target.fakeGreenHouse||0);target.greenHouse=Math.max(0,(target.greenHouse||0)-(target.fakeGreenHouse||0));target.fakeGreenHouse=0;target.brownStock=(target.brownStock||0)+(target.fakeGreenStock||0);target.greenStock=Math.max(0,(target.greenStock||0)-(target.fakeGreenStock||0));target.fakeGreenStock=0;const fine=Math.min(600,target.cash);target.cash-=fine;p.cash+=fine;if(target.credit!==undefined)target.credit=0;p.hidden.inspectedSuccess=true;if(target.bankDebt>0)player('bank').credit=Math.max(0,player('bank').credit-30);log(`🎯 AI 查水表成功：${target.name} 假綠資產遭查扣並沒收 ${money(fine)}。`);}else{const comp=Math.min(300,p.cash);p.cash-=comp;target.cash+=comp;p.resentment+=30;}},`Utility AI 查水表：稽查 ${target.name}。`,{auto:true});}
-    function aiOrder(p){perform(p,()=>{if(p.hidden.trumpUsed||!pendingEvent)return false;p.hidden.trumpUsed=true;pendingEvent=null;state.currentEvent=null;state.eventRevealed=false;state.turnEvent='cancelled';},'Utility AI 翻開【緊急行政命令】，作廢致命市場事件。',{auto:true});}
+    function aiOrder(p){perform(p,()=>cancelCurrentEvent(p,'AI 使用【緊急行政命令】'), 'Utility AI 翻開【緊急行政命令】，作廢致命市場事件。',{auto:true});}
     function aiSellStocks(p){perform(p,()=>{const value=(p.greenStock||0)*state.stockPrice+(p.brownStock||0)*state.stockBrownPrice;if(!value)return false;p.cash+=value;p.greenStock=0;p.brownStock=0;p.fakeGreenStock=0;},'Utility AI 股票清倉逃頂。',{auto:true});}
     function aiAction(p){
       if(p.mainUsed||p.shutdownRound===state.round)return;
@@ -2557,20 +2567,7 @@
         p.resentment += 30;
       }, '發動明牌大絕【國家救市】！全場現金 +500 萬、GRI -3（民怨 +30）。');
 
-      if(id === 'order') return perform(p, ()=>{
-        if(p.hidden.trumpUsed){ toast('本局反轉底牌已使用過'); return false; }
-        if(!pendingEvent){ toast('目前沒有可作廢的市場事件'); return false; }
-        p.hidden.trumpUsed = true;
-        const cancelledName = pendingEvent.name;
-        pendingEvent = null;
-        state.currentEvent = null;
-        state.eventDrawn = true;
-        state.eventApplied = false;
-        state.eventCancelled = true;
-        state.eventRevealed = false;
-        state.turnEvent = 'cancelled';
-        log(`⚡ 政府官員使用【緊急行政命令】，本回合事件「${cancelledName}」已作廢。`);
-      }, '翻開反轉底牌【緊急行政命令】，直接作廢本回合市場事件！');
+      if(id === 'order') return perform(p, ()=>cancelCurrentEvent(p,'政府官員使用【緊急行政命令】'), '翻開反轉底牌【緊急行政命令】，直接作廢本回合市場事件！');
 
       // 6. 交易員
       if(id === 'leverage') return perform(p, ()=>{
@@ -2756,6 +2753,53 @@
       render();
     }
 
+    function captureEventEffects(){
+      const globalKeys=['gri','housePrice','houseBrownPrice','stockPrice','stockBrownPrice','interestMultiplier','subprime','subprimeLurking','middleHalf','noMaintenance','repairFee','interestHalf','interestDouble','rateCutUsed','rateCutUsedThisRound'];
+      return {version:2,global:Object.fromEntries(globalKeys.map(key=>[key,clone(state[key]===undefined?null:state[key])])),players:Object.fromEntries(state.players.map(p=>[p.id,clone(p)]))};
+    }
+
+    function buildEventEffectLedger(before){
+      if(!before) return null;
+      return {version:2,global:clone(before.global||{}),players:clone(before.players||{})};
+    }
+
+    function restoreEventEffects(ledger){
+      if(!ledger) return;
+      if(ledger.version===2 && ledger.players && typeof ledger.players==='object'){
+        Object.entries(ledger.global||{}).forEach(([key,value])=>{if(value!==null || key in state) state[key]=clone(value);});
+        state.players.forEach(current=>{
+          const saved=ledger.players[current.id];
+          if(!saved) return;
+          Object.keys(current).forEach(key=>delete current[key]);
+          Object.assign(current,clone(saved));
+        });
+        return;
+      }
+      // 相容舊版只保存差額的 ledger。
+      Object.entries(ledger.global||{}).forEach(([k,delta])=>{state[k]=finiteNumber(state[k],0)-finiteNumber(delta,0);});
+      Object.assign(state,ledger.flags||{});
+      state.players.forEach(p=>{
+        const entry=ledger.players?.[p.id]; if(!entry) return;
+        Object.entries(entry.values||{}).forEach(([k,delta])=>{if(p[k]!==undefined || Number.isFinite(Number(delta))) p[k]=finiteNumber(p[k],0)-finiteNumber(delta,0);});
+        if(entry.doubleCDO) p.hidden.doubleCDO=false;
+      });
+    }
+
+    function cancelCurrentEvent(p,actorLabel='使用【緊急行政命令】'){
+      if(!p || p.hidden.trumpUsed){ toast('本局反轉底牌已使用過'); return false; }
+      if(!pendingEvent && !state.eventApplied){ toast('目前沒有可作廢的市場事件'); return false; }
+      const cancelledName=pendingEvent?.name||state.currentEvent?.name||'本回合市場事件';
+      if(state.eventApplied) restoreEventEffects(state.eventEffectLedger);
+      p.hidden.trumpUsed=true;
+      pendingEvent=null;state.currentEvent=null;state.eventRevealed=false;
+      state.eventDrawn=true;state.eventApplied=false;state.eventCancelled=true;state.turnEvent='cancelled';
+      state.eventEffectSnapshot=null;
+      state.eventEffectLedger=null;
+      log(`⚡ ${actorLabel}，本回合事件「${cancelledName}」已作廢，事件效果已撤銷。`);
+      save();
+      return true;
+    }
+
     function peekEvent(){
       if(activeView !== 'trader'){ toast('只有【交易員】本人才能發動被動【市場嗅覺】偷看下張事件！'); return; }
       const trader=player('trader');
@@ -2827,11 +2871,12 @@
       snapshot();
       const e = normalizePendingEvent(pendingEvent);
       if(!e) return;
+      state.eventEffectSnapshot=captureEventEffects();
       state.currentEvent = e;
       state.eventRevealed = true;
       state.turnEvent = e.id;
       state.eventDrawn = true;
-      state.eventApplied = true;
+      state.eventApplied = false;
       state.eventCancelled = false;
       const ps = state.players;
 
@@ -2873,6 +2918,11 @@
         });
       }
       if(e.id === 'lehman'){
+        log('✅ 已套用市場事件【雷曼時刻】。');
+        state.eventEffectLedger=buildEventEffectLedger(state.eventEffectSnapshot);
+        state.eventApplied=true;
+        state.eventCancelled=false;
+        save();
         log('💥 雷曼時刻觸發，立即引爆金融海嘯！');
         triggerCrash(true);
         return;
@@ -2894,8 +2944,10 @@
           log('🚨 銀行家準備金低於 1000 萬遭遇擠兌！信用歸零且股票遭到沒收！');
         }
       }
-      checkGriThreshold();
       log(`✅ 已套用市場事件【${e.name}】。`);
+      state.eventEffectLedger=buildEventEffectLedger(state.eventEffectSnapshot);
+      state.eventApplied = true;
+      checkGriThreshold();
       broadcastSync();
       render();
     }
@@ -2920,6 +2972,10 @@
         return;
       }
       pendingEvent=normalizePendingEvent(pendingEvent);
+      if(!state.eventCancelled && !state.eventApplied){
+        toast('請先完成本回合事件翻牌與套用');
+        return;
+      }
       if(pendingEvent && state.turnEvent !== pendingEvent.id && !force){
         openModal(`<h2>⚠️ 尚未套用市場事件</h2><p>目前已翻開「${pendingEvent.name}」，但效果尚未套用。確定要跳過事件直接結算嗎？</p><div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px"><button class="big-btn" data-close-confirm>返回</button><button class="big-btn red" data-force-settle>仍要執行結算</button></div>`);
         return;
@@ -3038,8 +3094,7 @@
       state.rateCutUsedThisRound = false;
       state.players.forEach(p => checkTraderBust(p));
       checkGriThreshold();
-      state.eventApplied = true;
-      state.eventCancelled = false;
+      if(!state.eventCancelled) state.eventApplied = true;
       log(`💰 階段一全場自動收付結算完成（銀行實收利息 ${money(interestPool)}）。`);
       broadcastSync();
       render();
@@ -3116,6 +3171,8 @@
       state.eventDrawn = false;
       state.eventApplied = false;
       state.eventCancelled = false;
+      state.eventEffectSnapshot = null;
+      state.eventEffectLedger = null;
       state.settled = false;
       state.rateCutUsedThisRound = false;
       state.middleHalf = false;
@@ -3884,7 +3941,6 @@
         state.created=true;
         state.settingsLocked=true;
         eventDeck=buildDeckForPhase(currentLevel,1);state.eventDeck=eventDeck;pendingEvent=null;history=[];sessionStorage.removeItem(SESSION_ROLE_KEY);activeView='host';lobbyStage='entrance';
-        autoStartRoundSteps();
         log(`📺 主持人建立戰局「${state.gameName}」（Lv.${currentLevel}，${state.humanCount} 位真人）。`);
         render();
         if(oldRef || oldRoomId){
@@ -3894,6 +3950,7 @@
           render();
         }
         if(!createFirebaseRoom()) throw new Error('Firebase 房間建立失敗');
+        autoStartRoundSteps();
         saveHostSession();
         await regenerateAllPins();
         await firebaseWrite();
