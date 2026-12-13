@@ -118,21 +118,43 @@
     .act-btn.trump{background:#1e1b4b;border-color:#4338ca;color:#e0e7ff}
     .act-btn.trump small{color:#a5b4fc}
 
-    /* 中央戰情室面板 */
-    .event-box{display:grid;grid-template-columns:1.25fr 1fr;gap:16px;align-items:stretch}
-    .event-card{border-radius:13px;padding:20px;color:#fff;min-height:170px;background:linear-gradient(135deg,#183c65,#0a1c31);position:relative;overflow:hidden}
+    /* 中央戰情室面板：桌面版固定舞台高度，避免事件／AI 提示造成上下跳動 */
+    .host-control-stage{display:grid;grid-template-columns:1.25fr 1fr;gap:16px;height:230px;min-height:230px;max-height:230px}
+    .host-event-slot,.host-action-slot{height:230px;min-height:0;max-height:230px;overflow:hidden}
+    .event-box{height:230px;min-height:230px;max-height:230px}
+    .event-card{height:230px;min-height:230px;border-radius:13px;padding:20px;color:#fff;background:linear-gradient(135deg,#183c65,#0a1c31);position:relative;overflow:hidden}
     .event-card h3{font-size:22px;margin:6px 0 8px}
     .event-card p{margin:0;color:#dceaf8}
     .event-card.pending{background:linear-gradient(135deg,#293749,#152132);display:grid;place-items:center;text-align:center;color:#aebfd1}
-    .event-actions{display:flex;flex-direction:column;gap:9px;justify-content:center}
+    .host-event-note{position:absolute;left:20px;right:20px;bottom:16px;margin:0;padding:7px 10px;line-height:1.3}
+    .event-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:1fr;gap:8px;height:166px;min-height:166px;max-height:166px;overflow:hidden}
+    .event-actions .big-btn{padding:8px 10px;font-size:12px;line-height:1.25}
+    .host-secondary-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;height:56px;margin-top:8px;overflow:hidden}
+    .host-secondary-actions .big-btn{padding:7px 8px;font-size:11px;line-height:1.2}
+    .host-status-row{display:block;height:32px;min-height:32px;max-height:32px;line-height:24px;margin-top:10px;padding:4px 10px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;border-radius:999px}
     .big-btn{width:100%;text-align:left;background:#f3f7fa;border:1px solid var(--line);padding:12px 14px;border-radius:10px;color:var(--ink);font-weight:800}
     .big-btn.green{background:#e5f6ee;border-color:#a9dec6;color:#106e4a}
     .big-btn.blue{background:#e7f1ff;border-color:#b7d2f1;color:#17538c}
     .big-btn.red{background:#fff0f0;border-color:#f2b8bc;color:#96232a}
 
     .host-players{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:16px}
-    .host-pcard{border:1px solid var(--line);border-radius:11px;padding:12px;background:#f8fafc}
+    .host-pcard{height:174px;min-height:174px;max-height:174px;border:1px solid var(--line);border-radius:11px;padding:12px;background:#f8fafc;overflow:hidden}
     .host-pcard h4{margin:0 0 6px;display:flex;justify-content:space-between;align-items:center}
+    .host-console-card > h3{margin:10px 0 6px!important}
+    .host-secondary-actions{min-width:0}
+    .log-panel{height:560px;overflow:hidden}
+    .log-panel .log{height:460px;overflow-y:auto;overscroll-behavior:contain}
+    @media(min-width:1051px){
+      .host-mode .topbar{height:130px;overflow:hidden}
+      .host-mode main{padding-top:12px;padding-bottom:24px}
+      #gameLayout.host-layout{height:calc(100vh - 154px);min-height:650px;overflow:hidden}
+      #gameLayout.host-layout > #workspace{min-height:0;overflow:hidden}
+      #gameLayout.host-layout .host-console-card{height:100%;overflow:hidden;padding:14px}
+      #gameLayout.host-layout .host-pcard{height:138px;min-height:138px;max-height:138px}
+      #gameLayout.host-layout .host-players{grid-template-rows:repeat(2,minmax(0,1fr))}
+      #gameLayout.host-layout .log-panel{height:100%;min-height:0}
+      #gameLayout.host-layout .log-panel .log{height:calc(100% - 118px)}
+    }
 
     /* 戰報 Log */
     .log-panel{position:sticky;top:145px;height:max-content}
@@ -170,7 +192,13 @@
     @media(max-width:650px){
       .stats{grid-template-columns:repeat(2,1fr)}
       .metrics-grid{grid-template-columns:repeat(2,1fr)}
-      .role-grid,.host-players,.event-box{grid-template-columns:1fr}
+      .role-grid,.host-players,.event-box,.host-control-stage{grid-template-columns:1fr}
+      .host-control-stage,.event-box{height:auto;min-height:0;max-height:none}
+      .host-event-slot,.host-action-slot,.event-card{height:auto;min-height:170px;max-height:none}
+      .event-actions{height:auto;min-height:0;max-height:none;grid-template-columns:1fr;grid-auto-rows:auto}
+      .host-secondary-actions{height:auto;grid-template-columns:1fr;margin-top:8px}
+      .host-status-row{margin-top:10px}
+      .host-pcard{height:auto;min-height:0;max-height:none}
     }
     @media(min-width:769px){.topbar-toggle{display:none}}
     @media(max-width:768px){
@@ -331,6 +359,10 @@
     let govPromptShownRound=0;
     let crashFinalizeBusy=false;
     let aiReportVisibleUntil=0;
+    // 主持人自動流程的批次邊界：批次內只改狀態，結束時才同步與重繪一次。
+    let hostBatchDepth=0;
+    let hostBatchFinalizing=false;
+    let suppressNextFirebaseRender=false;
     let manualTab=0;
     let pendingSyncRoom='', pendingSyncGameId='', pendingSyncVersion=0;
     try{
@@ -679,6 +711,8 @@
 
     function firebaseWrite(){
       if(activeView!=='host' || !firebaseRoomRef || !state || !firebaseDb) return Promise.resolve(false);
+      const suppressRenderOnComplete=hostBatchFinalizing || suppressNextFirebaseRender;
+      if(suppressNextFirebaseRender) suppressNextFirebaseRender=false;
       const snap=sanitizeFirebaseValue(firebaseSnapshot());
       assertFirebaseSafe(snap,'firebaseSnapshot');
       const roomId=firebaseRoomId;
@@ -695,14 +729,14 @@
         if(firebaseRoomId===roomId && firebaseRoomRef===roomRef){
           firebaseStatus='已同步';
           updateFirebaseStatus();
-          render();
+          if(!suppressRenderOnComplete) render();
         }
         return true;
       }).catch(error=>{
         if(firebaseRoomId===roomId && firebaseRoomRef===roomRef){
           firebaseStatus='本機單機模式';
           updateFirebaseStatus();
-          render();
+          if(!suppressRenderOnComplete) render();
         }
         console.error('Firebase 房間寫入失敗',error);
         return false;
@@ -710,6 +744,24 @@
     }
 
     function adoptFirebaseRemote(remote){ return adoptPublicRemote(remote); }
+
+    function runHostBatch(work,{commit=true}={}){
+      hostBatchDepth++;
+      let result;
+      try{
+        result=work();
+      }finally{
+        hostBatchDepth--;
+        if(hostBatchDepth===0 && commit){
+          suppressNextFirebaseRender=Boolean(firebaseRoomRef);
+          hostBatchFinalizing=true;
+          try{ broadcastSync(); }
+          finally{ hostBatchFinalizing=false; }
+          render();
+        }
+      }
+      return result;
+    }
 
     // 玩家端以 transaction 合併最新房間資料，只提交本次真正變動的欄位，
     // 避免多台手機同時操作時把其他玩家的行動狀態覆蓋掉。
@@ -845,15 +897,39 @@
 
     function maybeAutoAdvance(){
       if(!autoAdvanceEnabled || activeView!=='host' || !state?.settled || state.ended || state.crashed || autoAdvanceTimer || autoAIRunning) return;
+      if(hostBatchDepth>0) return;
       if(pendingHumanNames().length || pendingAINames().length) return;
       autoAdvanceCountdown=3;
-      render();
+      updateHostProgressStatus();
       autoAdvanceTimer=setInterval(()=>{
-        if(!state?.settled || state.ended || state.crashed || pendingHumanNames().length || pendingAINames().length){ clearInterval(autoAdvanceTimer);autoAdvanceTimer=null;render();return; }
+        if(!state?.settled || state.ended || state.crashed || pendingHumanNames().length || pendingAINames().length){ clearInterval(autoAdvanceTimer);autoAdvanceTimer=null;autoAdvanceCountdown=0;updateHostProgressStatus();return; }
         autoAdvanceCountdown--;
-        if(autoAdvanceCountdown<=0){ clearInterval(autoAdvanceTimer);autoAdvanceTimer=null;advance();return; }
-        render();
+        if(autoAdvanceCountdown<=0){
+          clearInterval(autoAdvanceTimer);autoAdvanceTimer=null;autoAdvanceCountdown=0;
+          runAutomaticHostCycle();
+          return;
+        }
+        updateHostProgressStatus();
       },1000);
+    }
+
+    function updateHostProgressStatus(){
+      if(activeView!=='host') return;
+      const el=document.querySelector('.host-status-row');
+      if(!el) return;
+      const waiting=pendingHumanNames().length;
+      const waitingNames=pendingHumanNames();
+      const text=autoAdvanceCountdown>0
+        ? `✅ 全員行動完畢！${autoAdvanceCountdown} 秒後自動推進下一回合`
+        : autoAIRunning
+          ? '🤖 AI 正在依序執行本回合決策（人類操作暫時鎖定）'
+          : !state.aiActedThisRound&&waiting
+            ? `🤖 AI 待機中：等待最後 ${waiting} 位玩家完成作答（${waitingNames.join('、')}）`
+            : `${actionProgressSummary()}${!waiting&&!pendingAINames().length?'｜✅ 全部可行動角色已完成':''}`;
+      el.textContent=text;
+      el.title=text;
+      el.classList.toggle('warn',Boolean(autoAdvanceCountdown||autoAIRunning||waiting||pendingAINames().length));
+      el.classList.toggle('safe',!Boolean(autoAdvanceCountdown||autoAIRunning||waiting||pendingAINames().length));
     }
 
     function attachHostFirebaseListeners(){
@@ -1186,7 +1262,7 @@
         state.traderSoldBeforeCrash=true;
         message='黑天鵝預判已由主持人結算，股票以 90% 市價緊急變現';
       }else if(command.operation==='cancelEvent'){
-        if(p.id!=='gov' || p.hidden.trumpUsed)return fail('緊急行政命令條件不符');
+        if(p.id!=='gov' || p.hidden.trumpUsed || !govOrderPending())return fail('緊急行政命令僅限事件套用前發動');
         if(!cancelCurrentEvent(p,'主持人代為執行【緊急行政命令】',false))return fail('目前沒有可作廢的市場事件');
         message='本回合市場事件已由主持人撤銷';
         state.govOrderDecisionRound=state.round;
@@ -1707,7 +1783,7 @@
 
     // 多分頁即時同步廣播
     function broadcastSync(actorId=null,beforeState=null,beforePending=null,beforeDeck=null){
-      if(resetInProgress) return;
+      if(resetInProgress || hostBatchDepth>0) return;
       state.version=(state.version||0)+1;
       const payload = { schemaVersion:SCHEMA_VERSION, public:publicSnapshot(), gameId:state.gameId, version:state.version, currentLevel };
       safeStorageSet(STORAGE_KEY,JSON.stringify(payload));
@@ -1770,7 +1846,7 @@
     // 統一的狀態保存入口，沿用既有 localStorage、BroadcastChannel 與 Firebase 同步。
     function save(){
       broadcastSync();
-      render();
+      if(hostBatchDepth===0) render();
     }
 
     if(channel){
@@ -2363,12 +2439,12 @@
     }
 
     let autoAIRunning=false, aiQueueTimer=null;
-    function runAllAI({silent=false, force=false}={}){
+    function runAllAI({silent=false, force=false, deferBatch=false}={}){
       if(!hostOnly() || state.ended) return 0;
       if(autoAIRunning) return 0;
       const waitingHumans=pendingHumanNames();
       if(!force && waitingHumans.length){
-        render();
+        updateHostProgressStatus();
         if(!silent) toast(`🤖 AI 待機中：等待${waitingHumans.length}位真人完成作答`);
         return 0;
       }
@@ -2378,33 +2454,10 @@
       }
       const ais = state.players.filter(p => isManagedAI(p) && !p.mainUsed && !isUnavailableThisRound(p));
       state.aiActedThisRound=true;
-      if(!ais.length){
-        broadcastSync();
-        render();
-        if(autoAdvanceEnabled) continueAfterAllActions();
-        else if(!silent) toast('✅ 真人與 AI 皆已完成本回合行動，可進入下一回合');
-        return 0;
-      }
       autoAIRunning=true;
-      const queueToken=++aiQueueToken;
-      let index=0;
-      const finish=()=>{
-        autoAIRunning=false;
-        aiQueueTimer=null;
-        aiReportVisibleUntil=Date.now()+3000;
-        broadcastSync();
-        render();
-        setTimeout(()=>{
-          if(Date.now()>=aiReportVisibleUntil && activeView==='host') render();
-        },3100);
-        if(autoAdvanceEnabled) continueAfterAllActions();
-        else if(!silent) toast(`✅ 已完成 ${ais.length} 位 AI 角色決策；真人與 AI 皆可進入下一回合`);
-      };
-      const step=()=>{
-        if(queueToken!==aiQueueToken){ autoAIRunning=false; aiQueueTimer=null; return; }
-        if(state.ended || state.crashed || state.settled){ finish(); return; }
-        const ai=ais[index++];
-        if(ai){
+      const run=()=>{
+        ais.forEach(ai=>{
+          if(state.ended || state.crashed || state.settled || ai.mainUsed || isUnavailableThisRound(ai)) return;
           const reportBefore=state.logs?.[0]?.msg||'';
           aiAction(ai);
           if(!ai.mainUsed && ai.shutdownRound !== state.round){
@@ -2415,14 +2468,25 @@
           state.aiActionReport=Array.isArray(state.aiActionReport)?state.aiActionReport:[];
           state.aiActionReport.push(`${ai.name}：${state.logs?.[0]?.msg||reportBefore||'完成決策'}`);
           state.aiActionReport=state.aiActionReport.slice(-12);
-          broadcastSync();
-          render();
-        }
-        if(index<ais.length) aiQueueTimer=setTimeout(step,800);
-        else finish();
+        });
       };
-      aiQueueTimer=setTimeout(step,800);
-      render();
+      if(deferBatch){
+        run();
+        autoAIRunning=false;
+        if(!state.ended && !state.crashed && !state.settled) settle();
+      }else{
+        runHostBatch(()=>{
+          run();
+          autoAIRunning=false;
+          // AI 完成後與本回合結算在同一批次完成，避免先顯示半完成狀態。
+          if(!state.ended && !state.crashed && !state.settled) settle();
+        });
+      }
+      autoAIRunning=false;
+      aiQueueTimer=null;
+      updateHostProgressStatus();
+      if(autoAdvanceEnabled) maybeAutoAdvance();
+      else if(!silent) toast(ais.length?`✅ 已完成 ${ais.length} 位 AI 角色決策；真人與 AI 皆可進入下一回合`:'✅ 真人與 AI 皆已完成本回合行動，可進入下一回合');
       return ais.length;
     }
 
@@ -2430,7 +2494,7 @@
       if(activeView!=='host' || !state?.created || state.ended || state.crashed || state.settled) return;
       const waiting=pendingHumanNames();
       if(waiting.length){
-        render();
+        updateHostProgressStatus();
         return;
       }
       if(!state.aiActedThisRound) runAllAI({silent:true});
@@ -2448,7 +2512,21 @@
     }
 
     function autoRunAIIfReady(){
+      if(activeView!=='host' || hostBatchDepth>0) return;
       checkAllHumansDoneAndRunAI();
+    }
+
+    function runAutomaticHostCycle(){
+      if(activeView!=='host' || !isHostAuthenticated() || state.ended || state.crashed) return;
+      runHostBatch(()=>{
+        // 目前回合已結算時才推進；推進、翻牌與可行動 AI 都留在同一批次。
+        if(state.settled) advance(true);
+        if(!state.ended && !state.crashed){
+          autoStartRoundSteps();
+          if(!state.aiActedThisRound && !pendingHumanNames().length) runAllAI({silent:true,deferBatch:true});
+        }
+      });
+      if(!state.ended && !state.crashed) maybeAutoAdvance();
     }
 
     function actionGuard(p, free=false, allowDuringCrash=false, allowAfterMain=false){
@@ -2661,8 +2739,8 @@
           checkGriThreshold();
           log(`${p.icon} ${p.name}${desc}`);
           broadcastSync(p.id,beforeState,beforePending,beforeDeck);
-          render();
-          autoRunAIIfReady();
+          if(hostBatchDepth===0) render();
+          if(hostBatchDepth===0) autoRunAIIfReady();
         } else {
           history.pop();
         }
@@ -2961,10 +3039,17 @@
 
       if(id === 'order'){
         if(firebaseRoomRef && activeView===p.id){
-          if(!actionGuard(p) || p.hidden.trumpUsed || (!pendingEvent && !state.eventApplied)) return;
+          if(!actionGuard(p) || p.hidden.trumpUsed || !govOrderPending()){
+            toast('緊急行政命令僅限事件套用前發動');
+            return;
+          }
           pendingActionConfirm=()=>requestCrossRoleCommand('cancelEvent');
           pendingActionConfirmRound=state.round;
           openModal(`<h2>⚠️ 預覽並確認行動</h2><p style="color:var(--muted)">取消反悔不會消耗主要行動，也不會撤銷事件。</p><div class="card" style="margin-top:12px;background:#f8fafc;color:var(--ink);border-left:4px solid #dc2626"><b>⚡ 緊急行政命令</b><p style="margin:6px 0">作廢本回合市場事件「${escapeHtml(pendingEvent?.name||state.currentEvent?.name||'本回合事件')}」，並消耗政府官員的反轉底牌與主要行動。</p></div><div style="display:flex;gap:8px;justify-content:flex-end;margin-top:18px"><button class="big-btn" data-cancel-action>取消反悔</button><button class="big-btn red" data-confirm-action>確認執行</button></div>`);
+          return;
+        }
+        if(!govOrderPending()){
+          toast('緊急行政命令僅限事件套用前發動');
           return;
         }
         return perform(p, ()=>cancelCurrentEvent(p,'政府官員使用【緊急行政命令】'), '翻開反轉底牌【緊急行政命令】，直接作廢本回合市場事件！');
@@ -2991,7 +3076,16 @@
       if(id === 'predict'){
         if(firebaseRoomRef && activeView===p.id){
           if(!actionGuard(p,true)) return;
-          return requestCrossRoleCommand('predict');
+          if(p.hidden.ultUsed){ toast('本局大絕招已使用過'); return; }
+          const greenStock=Math.max(0,Math.floor(finiteNumber(p.greenStock,0)));
+          const brownStock=Math.max(0,Math.floor(finiteNumber(p.brownStock,0)));
+          const stockCount=greenStock+brownStock;
+          if(!stockCount){ toast('目前手中沒有股票可變現'); return; }
+          const estimated=Math.round(greenStock*assetPrice('greenStock')*0.9+brownStock*assetPrice('brownStock')*0.9);
+          pendingActionConfirm=()=>requestCrossRoleCommand('predict');
+          pendingActionConfirmRound=state.round;
+          openModal(`<h2>⚠️ 預覽並確認行動</h2><p style="color:var(--muted)">取消反悔不會扣款、不會改數值，也不會消耗大絕招。</p><div class="card" style="margin-top:12px;background:#f8fafc;color:var(--ink);border-left:4px solid #dc2626"><b>🔥 黑天鵝預判</b><p style="margin:6px 0">將緊急變現綠股 ${greenStock} 張、棕股 ${brownStock} 張，共 ${stockCount} 張股票。</p><p style="margin:6px 0">預估以目前市價 90% 變現：<b>${money(estimated)}</b>；交易後股票持有量：0 張。</p></div><div style="display:flex;gap:8px;justify-content:flex-end;margin-top:18px"><button class="big-btn" data-cancel-action>取消反悔</button><button class="big-btn green" data-confirm-action>確認執行</button></div>`);
+          return;
         }
         return perform(p, ()=>{
         if(p.hidden.ultUsed){ toast('本局大絕招已使用過'); return false; }
@@ -3126,8 +3220,18 @@
       if(lendBtn){
         const target = player(lendBtn.dataset.lendTarget);
         const bank = player('bank');
+        if(!target || !bank || activeView!=='bank') return;
         closeModal();
-        if(firebaseRoomRef && activeView==='bank') return requestCrossRoleCommand('lend',{targetId:target?.id});
+        if(firebaseRoomRef && activeView==='bank'){
+          if(!actionGuard(bank) || bank.cash<500 || target.credit<=0 || target.debt+500>debtCeiling(target)){
+            toast('目前不符合商業放款條件');
+            return;
+          }
+          pendingActionConfirm=()=>requestCrossRoleCommand('lend',{targetId:target.id});
+          pendingActionConfirmRound=state.round;
+          openModal(`<h2>⚠️ 預覽並確認行動</h2><p style="color:var(--muted)">取消反悔不會扣款、不會增加負債，也不會消耗主要行動。</p><div class="card" style="margin-top:12px;background:#f8fafc;color:var(--ink);border-left:4px solid #2563eb"><b>🤝 商業放款</b><p style="margin:6px 0">放款對象：<b>${target.icon} ${target.name}</b></p><p style="margin:6px 0">放款額度：<b>500 萬</b>；銀行現金：${money(bank.cash)} → ${money(bank.cash-500)}</p><p style="margin:6px 0">對方現金：${money(target.cash)} → ${money(target.cash+500)}；對方總負債：${money(target.debt)} → ${money(target.debt+500)}</p><p style="margin:6px 0;color:var(--muted)">按信用條件以 15% 年息計收。</p></div><div style="display:flex;gap:8px;justify-content:flex-end;margin-top:18px"><button class="big-btn" data-cancel-action>取消反悔</button><button class="big-btn green" data-confirm-action>確認執行</button></div>`);
+          return;
+        }
         perform(bank, ()=>{
           if(bank.cash < 500) return false;
           if(target.debt + 500 > debtCeiling(target)){ toast('該玩家已達負債上限，無法再放款'); return false; }
@@ -3159,7 +3263,7 @@
       state.eventCancelled = false;
       log(`🃏 翻開本回合市場事件【${pendingEvent.name}】：${pendingEvent.desc}`);
       broadcastSync();
-      render();
+      if(hostBatchDepth===0) render();
       // 只有可行動的真人政府官員需要保留決策窗口；AI、停擺或已用過底牌時直接套用。
       if(!govOrderPending() && !state.eventApplied && !state.eventCancelled) applyEvent(true);
     }
@@ -3362,7 +3466,7 @@
       state.eventApplied = true;
       checkGriThreshold();
       broadcastSync();
-      render();
+      if(hostBatchDepth===0) render();
       return true;
     }
 
@@ -3564,17 +3668,19 @@
       syncUnavailablePlayersForRound();
       log(`💰 階段一全場自動收付結算完成（銀行實收利息 ${money(interestPool)}）。`);
       broadcastSync();
-      render();
-      maybeAutoAdvance();
-      toast('階段一收付結算完成');
+      if(hostBatchDepth===0){ render(); maybeAutoAdvance(); }
+      if(hostBatchDepth===0) toast('階段一收付結算完成');
     }
 
     // 每個新回合自動翻牌；事件效果保留給政府官員決策後，或結算前由主持人套用。
-    function autoStartRoundSteps(){
+    function autoStartRoundSteps({commit=true}={}){
       if(activeView!=='host' || !isHostAuthenticated() || !state?.created || state.ended || state.crashed) return false;
-      if(!state.eventDrawn) drawEvent(true);
-      if(!govOrderPending() && !state.eventApplied && !state.eventCancelled) applyEvent(true);
-      return Boolean(state.eventDrawn && pendingEvent && !state.eventApplied && !state.eventCancelled);
+      const run=()=>{
+        if(!state.eventDrawn) drawEvent(true);
+        if(!govOrderPending() && !state.eventApplied && !state.eventCancelled) applyEvent(true);
+        return Boolean(state.eventDrawn && pendingEvent && !state.eventApplied && !state.eventCancelled);
+      };
+      return hostBatchDepth>0 || !commit ? run() : runHostBatch(run);
     }
 
     function pendingHumanNames(){
@@ -3699,9 +3805,9 @@
         triggerCrash(true);
         return;
       }
-      autoStartRoundSteps();
+      autoStartRoundSteps({commit:false});
       broadcastSync();
-      render();
+      if(hostBatchDepth===0) render();
     }
 
     function triggerCrash(auto=false){
@@ -3741,7 +3847,7 @@
       recordHistoryChartSnapshot(state.round, pendingEvent?.name||state.currentEvent?.name||'金融海嘯崩盤');
       log(auto ? '💥 GRI 達到 20 級！金融海嘯正式引爆，進入崩盤後底牌窗口！' : '💥 手動引爆 GRI 20 級金融海嘯，進入崩盤後底牌窗口！');
       broadcastSync();
-      render();
+      if(hostBatchDepth===0) render();
     }
 
     function finalizeCrash(force=false){
@@ -4231,7 +4337,7 @@
         `;
         ultimateBtns = `
           ${actionBtn('bailout',`🔥 明牌大絕：國家救市 ${ultDone?'(已使用)':''}`,'全場現金 +500 萬、崩盤跌幅改為 -20%（民怨+50）','ultimate',ultDone)}
-          ${actionBtn('order',`⚡ 反轉底牌：緊急行政命令 ${trumpDone?'(已使用)':''}`,'直接作廢本回合剛翻出的市場事件','trump',trumpDone)}
+          ${actionBtn('order',`⚡ 反轉底牌：緊急行政命令 ${trumpDone?'(已使用)':''}` ,govOrderPending()?'僅限事件套用前發動':'目前無可作廢事件（僅限事件套用前發動）','trump',trumpDone||!govOrderPending())}
         `;
       } else if(p.id === 'trader'){
         specialBtns = `
@@ -4297,6 +4403,7 @@
           ${meterHtml}
 
           ${unavailableThisRound?`<div class="badge danger" style="display:block;margin:10px 0;padding:12px;font-size:14px">🚫 你本回合因【${escapeHtml(p.skipReason||'本回合停擺')}】無法行動，系統已自動為你完成跳過，請等待其他玩家決策。</div>`:''}
+          ${state.crashed && !state.ended && ['tycoon','middle'].includes(p.id) && !p.hidden.trumpUsed && !isUnavailableThisRound(p) && !((p.id==='tycoon'&&p.cash>=Math.round(state.housePrice*.5))||(p.id==='middle'&&p.cash>=Math.round(state.housePrice*.7)))?`<div class="badge danger" style="display:block;margin:10px 0;padding:12px">💥 金融海嘯已爆發！目前現金不足以發動底牌抄底，請等待主持人進行最終排行榜清算。</div>`:''}
           ${state.crashed && ['tycoon','middle'].includes(p.id) && !p.hidden.trumpUsed && !isUnavailableThisRound(p) && ((p.id==='tycoon'&&p.cash>=Math.round(state.housePrice*.5))||(p.id==='middle'&&p.cash>=Math.round(state.housePrice*.7)))?`<div class="card" style="margin:10px 0;background:#fff7ed;border:2px solid #f97316"><b>💥 金融海嘯抄底窗口</b><p style="margin:6px 0">是否發動底牌折價買房？</p><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="big-btn red" data-crash-choice="buy" style="width:auto">立即抄底買房</button><button class="big-btn" data-crash-choice="pass" style="width:auto">放棄抄底</button></div></div>`:''}
           <div class="action-group" style="${autoAIRunning||unavailableThisRound?'pointer-events:none;opacity:.55;':''}">
             <h4>📦 通用市場交易與借貸（佔用 1 次主要行動；保險僅在實際損失時自動抵免）</h4>
@@ -4327,7 +4434,6 @@
       const hostControlsReady=!firebaseRoomRef||hostPrivateLoaded;
       const claimState=state.claimedRoles||{};
       const govWaiting=govOrderPending();
-      const aiReport=Date.now()<aiReportVisibleUntil && Array.isArray(state.aiActionReport)?state.aiActionReport:[];
       const settingsControl=settingsLocked
         ? `<span class="badge dark" style="pointer-events:none;user-select:none">🔒 固定模式：${state.humanCount||6} 位真人 ｜ Lv.${currentLevel}</span>`
         : `<label style="display:flex;align-items:center;gap:5px;background:#f8fafc;border:1px solid var(--line);border-radius:8px;padding:5px 8px;color:var(--ink);font-size:12px;font-weight:800">真人
@@ -4335,7 +4441,7 @@
               </label>
               ${[1,2,3,4].map(lv => `<button class="pill-btn ${currentLevel===lv?'highlight':''}" data-set-lv="${lv}">Lv.${lv}</button>`).join('')}`;
       return `
-        <div class="card">
+        <div class="card host-console-card">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:8px">
             <h2 style="margin:0;font-size:18px">📺 中央戰情室主控台（公開大螢幕）<small style="font-size:12px;color:var(--muted)">｜${state.gameName||'全球資本戰'}</small></h2>
             <div style="display:flex;gap:6px;flex-wrap:wrap">
@@ -4352,40 +4458,41 @@
               ${state.humanCount<6?`<button class="pill-btn warn" id="runAllAIBtn" ${state.aiActedThisRound?'disabled':''}>${state.aiActedThisRound?'✅ 本回合 AI 已行動完畢':'🤖 手動強制執行 AI 行動'}</button>`:''}`}
             </div>
           </div>
-          ${autoAdvanceCountdown>0?`<div class="badge warn" style="display:block;margin:0 0 10px;padding:10px">✅ 全員行動完畢！${autoAdvanceCountdown} 秒後自動推進下一回合...</div>`:''}
-        ${aiReport.length?`<div class="badge safe" style="display:block;margin:0 0 10px;padding:12px;background:#ecfdf5;border:1px solid #6ee7b7;color:#065f46"><b>🤖 本回合 AI 決策快報</b><br>${aiReport.map(x=>`・${escapeHtml(x)}`).join('<br>')}</div>`:''}
-          <div class="event-box">
-            ${autoAIRunning?'<div class="badge warn" style="display:block;margin-bottom:10px;padding:10px">🤖 AI 正在依序執行本回合決策（每位間隔 800ms），人類操作暫時鎖定。</div>':''}
-            ${!autoAIRunning && !state.aiActedThisRound && pendingHumanNames().length?`<div class="badge" style="display:block;margin-bottom:10px;padding:10px;background:#eff6ff;color:#1d4ed8">🤖 AI 待機中：等待最後 ${pendingHumanNames().length} 位玩家完成作答（${pendingHumanNames().join('、')}）</div>`:''}
-            ${pendingEvent ? `
-              <div class="event-card">
-                <span class="badge warn">${pendingEvent.phase}・本回合市場事件</span>
-                <h3>${pendingEvent.name}</h3>
-                <p>${pendingEvent.desc}</p>
-              </div>
-            ` : `
-              <div class="event-card pending">
-                <div><strong style="font-size:36px">🃏</strong><div>等待主持人翻開本回合市場事件卡</div></div>
-              </div>
-            `}
-            ${govWaiting?'<div class="badge warn" style="display:block;margin-top:10px;padding:10px">⏳ 等待政府官員決定是否動用行政命令…</div>':''}
-            ${projectionLockEnabled
-              ? `<div class="badge safe" style="display:block;margin-top:10px">📽️ 投影模式已啟用：主持人控制按鈕與 PIN 已隱藏</div>`
-              : `<div class="event-actions">
-                <button class="big-btn blue" id="drawEventBtn" ${!hostControlsReady||state.eventDrawn||state.crashed||state.ended?'disabled':''}>${state.eventDrawn?'✅ 1. 市場事件卡已自動翻開':'🃏 1. 翻開本回合市場事件卡'}</button>
-                <button class="big-btn green" id="applyEventBtn" ${!hostControlsReady||state.eventApplied||state.eventCancelled||!pendingEvent||govWaiting||state.crashed||state.ended?'disabled':''}>${state.eventApplied?'✅ 2. 事件效果已自動套用':state.eventCancelled?'✅ 2. 事件已作廢':govWaiting?'⏳ 等待政府官員決定':'✅ 2. 套用事件卡效果'}</button>
-                <button class="big-btn green" id="settleBtn" ${!hostControlsReady||state.settled||state.crashed||state.ended?'disabled':''}>💰 3. 執行全場自動收付結算</button>
-                <button class="big-btn blue" id="advanceBtn" ${!hostControlsReady||state.crashed||state.ended?'disabled':''}>⏭️ 4. 進入下一回合（GRI +1）</button>
-              </div>`}
-            <div style="margin-top:10px" class="badge ${(pendingHumanNames().length||pendingAINames().length)?'warn':'safe'}">
-              ${actionProgressSummary()}${(pendingHumanNames().length||pendingAINames().length) ? `｜⏳ 待行動：${[...pendingHumanNames().map(x=>`真人 ${x}`),...pendingAINames().map(x=>`AI ${x}`)].join('、')}` : '｜✅ 全部可行動角色已完成'}
+          <div class="host-status-row badge ${autoAdvanceCountdown>0||autoAIRunning||pendingHumanNames().length||pendingAINames().length?'warn':'safe'}" title="${autoAdvanceCountdown>0?'全員行動完畢，將自動推進下一回合':autoAIRunning?'AI 正在依序執行本回合決策（每位間隔 800ms），人類操作暫時鎖定。':pendingHumanNames().length?'AI 待機中：等待最後 '+pendingHumanNames().length+' 位玩家完成作答（'+pendingHumanNames().join('、')+'）':actionProgressSummary()}" aria-live="polite">
+            ${autoAdvanceCountdown>0?'✅ 全員行動完畢！'+autoAdvanceCountdown+' 秒後自動推進下一回合':autoAIRunning?'🤖 AI 正在依序執行本回合決策（人類操作暫時鎖定）':!state.aiActedThisRound&&pendingHumanNames().length?'🤖 AI 待機中：等待最後 '+pendingHumanNames().length+' 位玩家完成作答（'+pendingHumanNames().join('、')+'）':actionProgressSummary()}${!autoAdvanceCountdown&&!autoAIRunning&&(!pendingHumanNames().length&&!pendingAINames().length)?'｜✅ 全部可行動角色已完成':''}
+          </div>
+          <div class="host-control-stage">
+            <div class="host-event-slot">
+              ${pendingEvent ? `
+                <div class="event-card">
+                  <span class="badge warn">${pendingEvent.phase}・本回合市場事件</span>
+                  <h3>${pendingEvent.name}</h3>
+                  <p>${pendingEvent.desc}</p>
+                  ${govWaiting?'<div class="host-event-note badge warn">⏳ 等待政府官員決定是否動用行政命令…</div>':''}
+                </div>
+              ` : `
+                <div class="event-card pending">
+                  <div><strong style="font-size:36px">🃏</strong><div>等待主持人翻開本回合市場事件卡</div></div>
+                  ${govWaiting?'<div class="host-event-note badge warn">⏳ 等待政府官員決定是否動用行政命令…</div>':''}
+                </div>
+              `}
+            </div>
+            <div class="host-action-slot">
+              ${projectionLockEnabled
+                ? `<div class="badge safe" style="display:block">📽️ 投影模式已啟用：主持人控制按鈕與 PIN 已隱藏</div>`
+                : `<div class="event-actions">
+                  <button class="big-btn blue" id="drawEventBtn" ${!hostControlsReady||state.eventDrawn||state.crashed||state.ended?'disabled':''}>${state.eventDrawn?'✅ 1. 市場事件卡已自動翻開':'🃏 1. 翻開本回合市場事件卡'}</button>
+                  <button class="big-btn green" id="applyEventBtn" ${!hostControlsReady||state.eventApplied||state.eventCancelled||!pendingEvent||govWaiting||state.crashed||state.ended?'disabled':''}>${state.eventApplied?'✅ 2. 事件效果已自動套用':state.eventCancelled?'✅ 2. 事件已作廢':govWaiting?'⏳ 等待政府官員決定':'✅ 2. 套用事件卡效果'}</button>
+                  <button class="big-btn green" id="settleBtn" ${!hostControlsReady||state.settled||state.crashed||state.ended?'disabled':''}>💰 3. 執行全場自動收付結算</button>
+                  <button class="big-btn blue" id="advanceBtn" ${!hostControlsReady||state.crashed||state.ended?'disabled':''}>⏭️ 4. 進入下一回合（GRI +1）</button>
+                </div>
+                <div class="host-secondary-actions">
+                  <button class="big-btn" id="rankingBtn">🏆 排行榜</button>
+                  <button class="big-btn red" id="classEndBtn">⏱️ 課堂到：終局</button>
+                  <button class="big-btn red" id="crashBtn" ${currentLevel<4||state.crashed||state.ended||state.gri<20?'disabled':''}>💥 手動崩盤</button>
+                </div>`}
             </div>
           </div>
-          ${projectionLockEnabled?'':`<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px">
-            <button class="big-btn" id="rankingBtn">🏆 查看即時總淨值排行榜</button>
-            <button class="big-btn red" id="classEndBtn">⏱️ 課堂時間到：立即終局結算</button>
-            <button class="big-btn red" id="crashBtn" ${currentLevel<4||state.crashed||state.ended||state.gri<20?'disabled':''}>💥 手動觸發 GRI 20 級金融海嘯</button>
-          </div>`}
 
           <h3 style="margin:20px 0 8px;font-size:16px">👥 全場六大陣營公開資產總覽（秘密暗牌與黑錢已自動遮蔽）</h3>
           <div class="host-players">
@@ -4409,6 +4516,10 @@
     }
 
     function render(){
+      // 自動回合／AI 批次中不渲染中間過渡態；批次結束由 runHostBatch 統一渲染一次。
+      if(hostBatchDepth>0 && activeView==='host') return;
+      const logElement=$('#log');
+      const logScrollTop=logElement?.scrollTop||0;
       try{
         normalizeState();
         renderUnsafe();
@@ -4416,10 +4527,14 @@
       }catch(error){
         console.error('render failed',error);
         showFatalError(error);
+      }finally{
+        const nextLog=$('#log');
+        if(nextLog) nextLog.scrollTop=logScrollTop;
       }
     }
 
     function renderUnsafe(){
+      document.body.classList.toggle('host-mode',activeView==='host');
       if(activeView && activeView !== 'host' && state && state.players){
         const current = player(activeView);
         if(current && !current.human){
@@ -4431,7 +4546,8 @@
       if(roleLocked) sessionStorage.setItem(SESSION_ROLE_KEY,activeView);
       $('#switchRoleBtn').style.display=roleLocked?'none':'';
       $('#openHostBtn').style.display=roleLocked?'none':'';
-      $('#restartBtn').style.display=roleLocked?'none':'';
+      $('#restartBtn').style.display=(roleLocked||projectionLockEnabled)?'none':'';
+      $('#restartBtn').disabled=Boolean(projectionLockEnabled);
       $('#syncModalBtn').disabled=!Boolean(state?.created);
       $('#roundStat').textContent = `R${state.round} / 12 (Lv.${currentLevel})`;
       $('#griStat').textContent = `${state.gri} / 20`;
@@ -4467,8 +4583,10 @@
       if(activeView === 'host'){
         requestHostWakeLock();
         $('#viewSubtitle').textContent = '目前視角：📺 中央戰情室主控台（公開大螢幕）';
+        $('#gameLayout').classList.add('host-layout');
         $('#workspace').innerHTML = renderHostConsole();
       } else {
+        $('#gameLayout').classList.remove('host-layout');
         const me = player(activeView);
         if(!me){ activeView = null; render(); return; }
         $('#viewSubtitle').textContent = `目前視角：${me.icon} ${me.name} 獨立操作終端（私密資訊已保護）`;
