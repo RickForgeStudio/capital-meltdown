@@ -17,7 +17,7 @@
       --shadow:0 12px 28px #13283b12
     }
     *{box-sizing:border-box}
-    body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.55 -apple-system,BlinkMacSystemFont,"Noto Sans TC","PingFang TC",sans-serif}
+    body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.55 -apple-system,BlinkMacSystemFont,"Noto Sans TC","PingFang TC",sans-serif;min-height:100vh;overflow-y:auto}
     button,select,input{font:inherit}
     button{cursor:pointer;border:0;transition:transform .12s,opacity .15s,background .15s}
     button:hover:not(:disabled){transform:translateY(-1px)}
@@ -53,7 +53,7 @@
     .badge.dark{background:#1e293b;color:#f8fafc}
 
     main{max-width:1440px;margin:0 auto;padding:20px clamp(14px,3vw,34px) 60px}
-    .layout{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:20px}
+    .layout{display:grid;grid-template-columns:minmax(0,2.2fr) minmax(280px,1fr);gap:20px;align-items:start}
     .card{background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);padding:18px}
 
     /* 崩盤窗口提示橫幅 */
@@ -119,41 +119,34 @@
     .act-btn.trump small{color:#a5b4fc}
 
     /* 中央戰情室面板：桌面版固定舞台高度，避免事件／AI 提示造成上下跳動 */
-    .host-control-stage{display:grid;grid-template-columns:1.25fr 1fr;gap:16px;height:230px;min-height:230px;max-height:230px}
-    .host-event-slot,.host-action-slot{height:230px;min-height:0;max-height:230px;overflow:hidden}
-    .event-box{height:230px;min-height:230px;max-height:230px}
-    .event-card{height:230px;min-height:230px;border-radius:13px;padding:20px;color:#fff;background:linear-gradient(135deg,#183c65,#0a1c31);position:relative;overflow:hidden}
+    .host-control-stage{display:grid;grid-template-columns:1.25fr 1fr;gap:16px;align-items:start}
+    .host-event-slot,.host-action-slot{min-width:0}
+    .event-box{min-height:230px}
+    .event-card{min-height:230px;border-radius:13px;padding:20px;color:#fff;background:linear-gradient(135deg,#183c65,#0a1c31);position:relative;overflow:visible}
     .event-card h3{font-size:22px;margin:6px 0 8px}
     .event-card p{margin:0;color:#dceaf8}
     .event-card.pending{background:linear-gradient(135deg,#293749,#152132);display:grid;place-items:center;text-align:center;color:#aebfd1}
     .host-event-note{position:absolute;left:20px;right:20px;bottom:16px;margin:0;padding:7px 10px;line-height:1.3}
-    .event-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:1fr;gap:8px;height:166px;min-height:166px;max-height:166px;overflow:hidden}
+    .event-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;min-height:166px}
     .event-actions .big-btn{padding:8px 10px;font-size:12px;line-height:1.25}
-    .host-secondary-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;height:56px;margin-top:8px;overflow:hidden}
+    .host-secondary-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:8px}
     .host-secondary-actions .big-btn{padding:7px 8px;font-size:11px;line-height:1.2}
-    .host-status-row{display:block;height:32px;min-height:32px;max-height:32px;line-height:24px;margin-top:10px;padding:4px 10px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;border-radius:999px}
+    .host-status-row{display:block;height:32px;min-height:32px;line-height:24px;margin-top:10px;padding:4px 10px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;border-radius:999px}
     .big-btn{width:100%;text-align:left;background:#f3f7fa;border:1px solid var(--line);padding:12px 14px;border-radius:10px;color:var(--ink);font-weight:800}
     .big-btn.green{background:#e5f6ee;border-color:#a9dec6;color:#106e4a}
     .big-btn.blue{background:#e7f1ff;border-color:#b7d2f1;color:#17538c}
     .big-btn.red{background:#fff0f0;border-color:#f2b8bc;color:#96232a}
 
     .host-players{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:16px}
-    .host-pcard{height:174px;min-height:174px;max-height:174px;border:1px solid var(--line);border-radius:11px;padding:12px;background:#f8fafc;overflow:hidden}
+    .host-pcard{height:auto;min-height:174px;border:1px solid var(--line);border-radius:11px;padding:12px;background:#f8fafc;overflow:visible}
     .host-pcard h4{margin:0 0 6px;display:flex;justify-content:space-between;align-items:center}
     .host-console-card > h3{margin:10px 0 6px!important}
     .host-secondary-actions{min-width:0}
     .log-panel{height:560px;overflow:hidden}
     .log-panel .log{height:460px;overflow-y:auto;overscroll-behavior:contain}
     @media(min-width:1051px){
-      .host-mode .topbar{height:130px;overflow:hidden}
       .host-mode main{padding-top:12px;padding-bottom:24px}
-      #gameLayout.host-layout{height:calc(100vh - 154px);min-height:650px;overflow:hidden}
-      #gameLayout.host-layout > #workspace{min-height:0;overflow:hidden}
-      #gameLayout.host-layout .host-console-card{height:100%;overflow:hidden;padding:14px}
-      #gameLayout.host-layout .host-pcard{height:138px;min-height:138px;max-height:138px}
-      #gameLayout.host-layout .host-players{grid-template-rows:repeat(2,minmax(0,1fr))}
-      #gameLayout.host-layout .log-panel{height:100%;min-height:0}
-      #gameLayout.host-layout .log-panel .log{height:calc(100% - 118px)}
+      #gameLayout.host-layout .host-console-card{padding:14px}
     }
 
     /* 戰報 Log */
@@ -182,7 +175,7 @@
     .toast.show{display:block}
 
     @media(max-width:1050px){
-      .layout{grid-template-columns:1fr}
+      .layout{grid-template-columns:minmax(0,1fr)}
       .log-panel{position:static}
       .log{height:220px}
       .rivals-bar{grid-template-columns:repeat(2,1fr)}
@@ -193,12 +186,12 @@
       .stats{grid-template-columns:repeat(2,1fr)}
       .metrics-grid{grid-template-columns:repeat(2,1fr)}
       .role-grid,.host-players,.event-box,.host-control-stage{grid-template-columns:1fr}
-      .host-control-stage,.event-box{height:auto;min-height:0;max-height:none}
-      .host-event-slot,.host-action-slot,.event-card{height:auto;min-height:170px;max-height:none}
-      .event-actions{height:auto;min-height:0;max-height:none;grid-template-columns:1fr;grid-auto-rows:auto}
-      .host-secondary-actions{height:auto;grid-template-columns:1fr;margin-top:8px}
+      .host-control-stage,.event-box{min-height:0}
+      .host-event-slot,.host-action-slot,.event-card{min-height:170px}
+      .event-actions{min-height:0;grid-template-columns:1fr}
+      .host-secondary-actions{grid-template-columns:1fr;margin-top:8px}
       .host-status-row{margin-top:10px}
-      .host-pcard{height:auto;min-height:0;max-height:none}
+      .host-pcard{height:auto;min-height:0}
     }
     @media(min-width:769px){.topbar-toggle{display:none}}
     @media(max-width:768px){
@@ -2536,6 +2529,41 @@
       else if(!pendingAINames().length) continueAfterAllActions();
     }
 
+    function forceSkipGovOrder(){
+      if(!hostOnly() || state.ended || state.crashed) return false;
+      if(!govOrderPending()){ toast('目前沒有等待中的行政命令窗口'); return false; }
+      state.govOrderDecisionRound=state.round;
+      log('⏭️ 主持人跳過行政命令窗口，強制套用本回合市場事件。');
+      const applied=applyEvent(true);
+      if(!applied || !state.eventApplied){
+        toast('市場事件套用失敗，請檢查目前事件卡狀態');
+        return false;
+      }
+      render();
+      toast('已跳過行政命令，市場事件效果已套用');
+      return true;
+    }
+
+    function forceCompleteRound(){
+      if(!hostOnly() || state.ended || state.crashed || state.settled) return false;
+      const waiting=state.players.filter(p=>p.human&&!p.eliminated&&!isUnavailableThisRound(p)&&!p.mainUsed);
+      if(!waiting.length){
+        checkAllHumansDoneAndRunAI();
+        toast('目前沒有尚未完成作答的真人玩家');
+        return false;
+      }
+      runHostBatch(()=>{
+        waiting.forEach(p=>{
+          p.mainUsed=true;
+          p.specialActionPending=false;
+          log(`⏩ 主持人強制標記${p.name}本回合已完成作答。`);
+        });
+      });
+      checkAllHumansDoneAndRunAI();
+      toast(`已強制完成 ${waiting.length} 位真人玩家的本回合行動`);
+      return true;
+    }
+
     function continueAfterAllActions(){
       if(activeView!=='host' || !state?.created || state.ended || state.crashed) return;
       if(pendingHumanNames().length || pendingAINames().length) return;
@@ -4495,6 +4523,7 @@
               <button class="pill-btn" data-switch-lobby>🔄 切換角色視角</button>`}
               <label class="pill-btn" style="cursor:pointer;display:flex;align-items:center;gap:5px"><input type="checkbox" id="autoAdvanceToggle" ${autoAdvanceEnabled?'checked':''}> ⚡ 全員行動完畢自動推進下一回合</label>
               ${state.humanCount<6?`<button class="pill-btn warn" id="runAllAIBtn" ${state.aiActedThisRound?'disabled':''}>${state.aiActedThisRound?'✅ 本回合 AI 已行動完畢':'🤖 手動強制執行 AI 行動'}</button>`:''}
+              <button class="pill-btn red" id="forceCompleteRoundBtn" ${state.ended||state.crashed||state.settled?'disabled':''}>⏩ 強制全員完成本回合</button>
             </div>
           </div>
           <div class="host-status-row badge ${autoAdvanceCountdown>0||autoAIRunning||pendingHumanNames().length||pendingAINames().length?'warn':'safe'}" title="${autoAdvanceCountdown>0?'全員行動完畢，將自動推進下一回合':autoAIRunning?'AI 正在依序執行本回合決策（每位間隔 800ms），人類操作暫時鎖定。':pendingHumanNames().length?'AI 待機中：等待最後 '+pendingHumanNames().length+' 位玩家完成作答（'+pendingHumanNames().join('、')+'）':actionProgressSummary()}" aria-live="polite">
@@ -4521,6 +4550,7 @@
               <div class="event-actions">
                   <button class="big-btn blue" id="drawEventBtn" ${!hostControlsReady||state.eventDrawn||state.crashed||state.ended?'disabled':''}>${state.eventDrawn?'✅ 1. 市場事件卡已自動翻開':'🃏 1. 翻開本回合市場事件卡'}</button>
                   <button class="big-btn green" id="applyEventBtn" ${!hostControlsReady||state.eventApplied||state.eventCancelled||!pendingEvent||govWaiting||state.crashed||state.ended?'disabled':''}>${state.eventApplied?'✅ 2. 事件效果已自動套用':state.eventCancelled?'✅ 2. 事件已作廢':govWaiting?'⏳ 等待政府官員決定':'✅ 2. 套用事件卡效果'}</button>
+                  ${govWaiting?`<button class="big-btn red" id="forceGovOrderBtn" ${!hostControlsReady||state.crashed||state.ended?'disabled':''}>⏭️ 跳過行政命令／強制套用事件</button>`:''}
                   <button class="big-btn green" id="settleBtn" ${!hostControlsReady||state.settled||state.crashed||state.ended?'disabled':''}>💰 3. 執行全場自動收付結算</button>
                   <button class="big-btn blue" id="advanceBtn" ${!hostControlsReady||state.crashed||state.ended?'disabled':''}>⏭️ 4. 進入下一回合（GRI +1）</button>
               </div>
@@ -4831,6 +4861,8 @@
       if(e.target.closest('[data-host-sync]')){openSyncModal();return;}
       if(e.target.closest('[data-switch-lobby]')){switchViewWithPrivacy(null);return;}
       if(e.target.id==='runAllAIBtn'){runAllAI({force:true});return;}
+      if(e.target.id==='forceCompleteRoundBtn'){forceCompleteRound();return;}
+      if(e.target.id==='forceGovOrderBtn'){forceSkipGovOrder();return;}
       const takeover=e.target.closest('[data-ai-takeover]');
       if(takeover){takeOverRoleWithAI(takeover.dataset.aiTakeover);return;}
       const govChoice=e.target.closest('[data-gov-order-choice]');
