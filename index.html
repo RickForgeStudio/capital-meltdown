@@ -1014,6 +1014,71 @@
       render();
     }
 
+    // 重新整理／重新開始共用的乾淨大廳重置流程。
+    // 沒有 deleteRemote 時只清理本機狀態，避免玩家 F5 誤刪主持人的 Firebase 房間。
+    async function resetToFreshLobby({deleteRemote=false,message=''}={}){
+      if(resetInProgress) return false;
+      resetInProgress=true;
+      const oldRoomId=firebaseRoomId, oldRef=firebaseRoomRef;
+      try{
+        if(deleteRemote){
+          const deleted=await deleteFirebaseRoom(oldRoomId,oldRef);
+          if(!deleted) throw new Error('Firebase 舊房間刪除失敗');
+        }
+        clearTimeout(aiQueueTimer);
+        aiQueueTimer=null;
+        clearInterval(autoAdvanceTimer);
+        autoAdvanceTimer=null;
+        autoAdvanceCountdown=0;
+        autoAIRunning=false;
+        aiQueueToken++;
+        pendingActionConfirm=null;
+        pendingMarketOrder=null;
+        pendingLoginRole=null;
+        pendingRoleId=null;
+        pendingPeekCommandId='';
+        hostPinDelivery={};
+        hostCommandQueue=[];
+        hostCommandProcessing=false;
+        history=[];
+        pendingEvent=null;
+        eventDeck=[];
+        resumeCandidate=null;
+        disconnectFirebaseRoom();
+        safeStorageRemove(STORAGE_KEY);
+        safeStorageRemove(ROOM_STORAGE_KEY);
+        safeStorageRemove(PIN_LIMIT_KEY);
+        try{
+          const removeKeys=[];
+          for(let i=0;i<sessionStorage.length;i++){
+            const key=sessionStorage.key(i)||'';
+            if(key===SESSION_ROLE_KEY||key===HOST_SESSION_KEY||key.startsWith('crash_used_')) removeKeys.push(key);
+          }
+          removeKeys.forEach(key=>sessionStorage.removeItem(key));
+        }catch(e){}
+        try{window.history.replaceState({},'',window.location.pathname);}catch(e){}
+        setStateSafely(baseState());
+        state.created=false;
+        state.settingsLocked=false;
+        state.roomId=null;
+        activeView=null;
+        lobbyStage='entrance';
+        briefingTab=0;
+        startupNotice=message;
+        firebaseStatus='未連線';
+        updateFirebaseStatus();
+        render();
+        if(channel) channel.postMessage({type:'RESET',gameId:null});
+        if(deleteRemote) toast('已重新開始，全局已回到乾淨大廳');
+        return true;
+      }catch(error){
+        toast(`⚠️ 重置失敗：${error?.message||'Firebase 房間未刪除，已保留目前遊戲狀態。'}`);
+        return false;
+      }finally{
+        resetInProgress=false;
+      }
+    }
+
     async function deleteFirebaseRoom(roomId=firebaseRoomId,ref=firebaseRoomRef){
       const clean=String(roomId||'').trim().toUpperCase();
       const target=ref || (firebaseDb && clean ? firebaseDb.ref(`rooms/${clean}`) : null);
@@ -4094,26 +4159,8 @@
     }
 
     async function resetWholeGame(){
-      if(resetInProgress) return;
-      resetInProgress=true;
-      const oldRoomId=firebaseRoomId, oldRef=firebaseRoomRef;
-      try{
-        const deleted=await deleteFirebaseRoom(oldRoomId,oldRef);
-        if(!deleted) throw new Error('Firebase 舊房間刪除失敗');
-        clearTimeout(aiQueueTimer);
-        aiQueueTimer=null; autoAIRunning=false; aiQueueToken++;
-        pendingActionConfirm=null; pendingMarketOrder=null;
-        pendingActionConfirmRound=null; pendingMarketOrderRound=null;
-        closeModal();
-        disconnectFirebaseRoom();
-        resetLocalToLobby('已重新開始；舊 Firebase 房間已清除，請建立新局。');
-        if(channel) channel.postMessage({type:'RESET',gameId:null});
-        toast('已重新開始，全局已回到開局大廳');
-      }catch(error){
-        toast(`⚠️ 重置失敗：${error?.message||'Firebase 房間未刪除，已保留目前遊戲狀態。'}`);
-      }finally{
-        resetInProgress=false;
-      }
+      closeModal();
+      return resetToFreshLobby({deleteRemote:true,message:'已重新開始；請建立新局。'});
     }
 
     function manualHTML(tab=0){
@@ -5000,7 +5047,6 @@
     let loadedShortSync=false;
     const startupShortCode=new URLSearchParams(location.search).get('s');
     let startupRoom=new URLSearchParams(location.search).get('room');
-    if(!startupRoom) startupRoom=safeStorageGet(ROOM_STORAGE_KEY,'');
     if(startupRoom || startupShortCode){
       activeView=null;
       lobbyStage='pinLogin';
@@ -5013,27 +5059,9 @@
         if(loadedShortSync){ startupRoom=pendingSyncRoom; window.history.replaceState({},document.title,location.pathname); }
       }catch(e){ toast('QR 同步碼無法讀取，請重新掃描或改用文字同步碼'); }
     }
+    // 沒有玩家房間網址／短同步碼時，F5 一律進入乾淨大廳，不自動恢復上一局。
     if(!loadedShortSync && !startupRoom){
-      try {
-        const saved = safeStorageGet(STORAGE_KEY,'');
-        if(saved){
-          const p = JSON.parse(saved);
-          if(p.state?.created){
-            const savedState=p.state;
-            if(savedState.ended || savedState.crashed){
-              safeStorageRemove(STORAGE_KEY);safeStorageRemove(ROOM_STORAGE_KEY);
-              startupNotice=savedState.ended?'上一局已結束，請建立新局。':'上一局已發生崩盤，請建立新局。';
-              state=baseState();
-            }else{
-              resumeCandidate=p;
-              state=baseState();
-              currentLevel=savedState.level||p.currentLevel||currentLevel;
-            }
-          }else{
-            setStateSafely(p.state); pendingEvent=p.pendingEvent; eventDeck=Array.isArray(p.eventDeck)?p.eventDeck:[]; currentLevel=state.level||p.currentLevel||currentLevel; normalizeState();
-          }
-        }
-      } catch(e){}
+      resetToFreshLobby({deleteRemote:false,message:'已清除上一場本機戰局，請建立新局。'});
     }
 
     // 房間網址連線失敗時，若本機仍保有同房號的戰局，先載入本機公開／測試狀態；
