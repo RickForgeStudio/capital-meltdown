@@ -24,7 +24,7 @@
             "game": {
               ".read": "auth != null && (root.child('rooms').child($roomId).child('hostUid').val() == auth.uid || root.child('rooms').child($roomId).child('claims').child($roleId).child('uid').val() == auth.uid)",
               ".write": "auth != null && root.child('rooms').child($roomId).child('hostUid').val() == auth.uid",
-              ".validate": "newData.hasChildren(['blackMoney', 'cds', 'risk', 'hidden']) && newData.child('blackMoney').isNumber() && newData.child('blackMoney').val() >= 0 && newData.child('cds').isNumber() && newData.child('cds').val() >= 0 && newData.child('risk').isNumber() && newData.child('risk').val() >= 0 && newData.child('risk').val() <= 100 && newData.child('hidden').hasChildren(['ultUsed', 'trumpUsed']) && newData.child('hidden').child('ultUsed').isBoolean() && newData.child('hidden').child('trumpUsed').isBoolean() && (!data.exists() || !data.child('hidden').child('ultUsed').val() || newData.child('hidden').child('ultUsed').val() == true) && (!data.exists() || !data.child('hidden').child('trumpUsed').val() || newData.child('hidden').child('trumpUsed').val() == true)"
+              ".validate": "newData.hasChildren(['blackMoney', 'cds', 'risk', 'hidden']) && newData.child('blackMoney').isNumber() && newData.child('blackMoney').val() >= 0 && newData.child('cds').isNumber() && newData.child('cds').val() >= 0 && newData.child('risk').isNumber() && newData.child('risk').val() >= 0 && newData.child('risk').val() <= 100 && newData.child('hidden').hasChildren(['ultUsed', 'trumpUsed']) && newData.child('hidden').child('ultUsed').isBoolean() && newData.child('hidden').child('trumpUsed').isBoolean()"
             }
           }
         },

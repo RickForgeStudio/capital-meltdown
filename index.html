@@ -336,6 +336,21 @@
     function safeStorageRemove(key){try{window.localStorage?.removeItem(key);return true;}catch(e){return false;}}
     function safeStorageClear(){try{window.localStorage?.clear();return true;}catch(e){return false;}}
     function safeJsonStorageGet(key,fallback){try{const raw=safeStorageGet(key,null);return raw?JSON.parse(raw):fallback;}catch(e){return fallback;}}
+    function crashChoiceSessionKey(roleId){
+      let urlRoom='';
+      try{urlRoom=new URLSearchParams(window.location.search).get('room')||'';}catch(e){}
+      const roomCode=String(firebaseRoomId||urlRoom||state?.roomId||safeStorageGet(ROOM_STORAGE_KEY,'')||state?.gameId||'local').trim()||'local';
+      return `crash_used_${roomCode}_${String(roleId||'')}`;
+    }
+    function hasLocalCrashChoice(roleId){
+      try{return window.sessionStorage?.getItem(crashChoiceSessionKey(roleId))==='true';}catch(e){return false;}
+    }
+    function markLocalCrashChoice(roleId){
+      try{window.sessionStorage?.setItem(crashChoiceSessionKey(roleId),'true');}catch(e){}
+    }
+    function clearLocalCrashChoice(roleId){
+      try{window.sessionStorage?.removeItem(crashChoiceSessionKey(roleId));}catch(e){}
+    }
     let firebaseDb=null, firebaseAuth=null, firebaseRoomId='', firebaseRoomRef=null;
     let firebasePublicUnsubscribe=null, firebasePrivateUnsubscribe=null, firebaseCommandUnsubscribe=null, firebasePlayerPrivateUnsubscribe=null;
     let firebaseClaimsUnsubscribe=null;
@@ -363,6 +378,8 @@
     let hostBatchDepth=0;
     let hostBatchFinalizing=false;
     let suppressNextFirebaseRender=false;
+    let firebaseWriteInFlight=null;
+    let firebaseWriteQueued=false;
     let manualTab=0;
     let pendingSyncRoom='', pendingSyncGameId='', pendingSyncVersion=0;
     try{
@@ -711,36 +728,54 @@
 
     function firebaseWrite(){
       if(activeView!=='host' || !firebaseRoomRef || !state || !firebaseDb) return Promise.resolve(false);
+      if(firebaseWriteInFlight){
+        // 不建立第二個並行 update；當前寫入完成後，迴圈會重新擷取最新快照。
+        firebaseWriteQueued=true;
+        return firebaseWriteInFlight;
+      }
+
       const suppressRenderOnComplete=hostBatchFinalizing || suppressNextFirebaseRender;
       if(suppressNextFirebaseRender) suppressNextFirebaseRender=false;
-      const snap=sanitizeFirebaseValue(firebaseSnapshot());
-      assertFirebaseSafe(snap,'firebaseSnapshot');
-      const roomId=firebaseRoomId;
-      const roomRef=firebaseRoomRef;
-      const roomPath=`rooms/${roomId}`;
-      const updates={
-        [`${roomPath}/schemaVersion`]:SCHEMA_VERSION,
-        [`${roomPath}/gameId`]:state.gameId,
-        [`${roomPath}/hostUid`]:state.hostUid,
-        [`${roomPath}/public`]:snap.public
+      const writeLatestSnapshot=async()=>{
+        const snap=sanitizeFirebaseValue(firebaseSnapshot());
+        assertFirebaseSafe(snap,'firebaseSnapshot');
+        const roomId=firebaseRoomId;
+        const roomRef=firebaseRoomRef;
+        const roomPath=`rooms/${roomId}`;
+        const updates={
+          [`${roomPath}/schemaVersion`]:SCHEMA_VERSION,
+          [`${roomPath}/gameId`]:state.gameId,
+          [`${roomPath}/hostUid`]:state.hostUid,
+          [`${roomPath}/public`]:snap.public
+        };
+        Object.entries(snap.private||{}).forEach(([roleId,secret])=>{updates[`rooms/${roomId}/private/${roleId}`]=secret;});
+        try{
+          await firebaseDb.ref().update(updates);
+          return {ok:true,roomId,roomRef};
+        }catch(error){
+          console.error('Firebase 房間寫入失敗',error);
+          return {ok:false,roomId,roomRef};
+        }
       };
-      Object.entries(snap.private||{}).forEach(([roleId,secret])=>{updates[`rooms/${roomId}/private/${roleId}`]=secret;});
-      return firebaseDb.ref().update(updates).then(()=>{
-        if(firebaseRoomId===roomId && firebaseRoomRef===roomRef){
-          firebaseStatus='已同步';
+
+      firebaseWriteInFlight=(async()=>{
+        let result={ok:false,roomId:'',roomRef:null};
+        do{
+          firebaseWriteQueued=false;
+          result=await writeLatestSnapshot();
+        }while(firebaseWriteQueued);
+        if(firebaseRoomId===result.roomId && firebaseRoomRef===result.roomRef){
+          firebaseStatus=result.ok?'已同步':'本機單機模式';
           updateFirebaseStatus();
           if(!suppressRenderOnComplete) render();
         }
-        return true;
-      }).catch(error=>{
-        if(firebaseRoomId===roomId && firebaseRoomRef===roomRef){
-          firebaseStatus='本機單機模式';
-          updateFirebaseStatus();
-          if(!suppressRenderOnComplete) render();
-        }
-        console.error('Firebase 房間寫入失敗',error);
-        return false;
+        return result.ok;
+      })();
+      const currentWrite=firebaseWriteInFlight;
+      currentWrite.finally(()=>{
+        if(firebaseWriteInFlight===currentWrite) firebaseWriteInFlight=null;
       });
+      return currentWrite;
     }
 
     function adoptFirebaseRemote(remote){ return adoptPublicRemote(remote); }
@@ -2790,20 +2825,20 @@
       return firebaseRoomRef.child('commands').child(id).set(payload).then(()=>watchActionResult(id,'交易委託已同步')).catch(()=>toast('⚠️ 同步失敗，請確認主持人視窗已開啟、Firebase Rules 已更新，且裝置時間為自動同步'));
     }
 
-    function requestCrossRoleCommand(operation,payload={}){
+    function requestCrossRoleCommand(operation,payload={},options={}){
       if(!firebaseRoomRef || !firebaseAuth?.currentUser) return false;
       const id=commandId();
       const command=sanitizeFirebaseValue({type:'statePatch',operation,commandId:id,uid:firebaseAuth.currentUser.uid,deviceId:getDeviceId(),roleId:activeView,...payload,createdAt:firebase.database.ServerValue.TIMESTAMP,status:'pending'});
       assertFirebaseSafe(command,`${operation}Command`);
       firebaseActionSyncBusy=true;render();
-      firebaseRoomRef.child('commands').child(id).set(command).then(()=>watchActionResult(id,`${operation} 已同步`)).catch(()=>{firebaseActionSyncBusy=false;render();toast('⚠️ 同步失敗，請確認主持人視窗已開啟、Firebase Rules 已更新，且裝置時間為自動同步');});
+      firebaseRoomRef.child('commands').child(id).set(command).then(()=>watchActionResult(id,`${operation} 已同步`,options.onResult)).catch(()=>{firebaseActionSyncBusy=false;options.onResult?.({status:'failed',message:'指令送出失敗'});render();toast('⚠️ 同步失敗，請確認主持人視窗已開啟、Firebase Rules 已更新，且裝置時間為自動同步');});
       return true;
     }
 
-    function watchActionResult(id,successMessage){
+    function watchActionResult(id,successMessage,onResult){
       const uid=firebaseAuth.currentUser.uid, ref=firebaseRoomRef.child('claimResults').child(uid);let done=false;
-      const listener=snap=>{const result=snap.val();if(!result||result.commandId!==id)return;done=true;ref.off('value',listener);firebaseActionSyncBusy=false;render();toast(result.status==='approved'?successMessage:(result.message||'中央結算失敗'));};
-      ref.on('value',listener);setTimeout(()=>{if(!done){ref.off('value',listener);firebaseActionSyncBusy=false;render();toast('⚠️ 同步失敗，請確認主持人視窗已開啟、Firebase Rules 已更新，且裝置時間為自動同步');}},15000);
+      const listener=snap=>{const result=snap.val();if(!result||result.commandId!==id)return;done=true;ref.off('value',listener);firebaseActionSyncBusy=false;onResult?.(result);render();toast(result.status==='approved'?successMessage:(result.message||'中央結算失敗'));};
+      ref.on('value',listener);setTimeout(()=>{if(!done){ref.off('value',listener);firebaseActionSyncBusy=false;onResult?.({status:'failed',message:'同步逾時'});render();toast('⚠️ 同步失敗，請確認主持人視窗已開啟、Firebase Rules 已更新，且裝置時間為自動同步');}},15000);
     }
 
     function openTycoonHouseAction(p, id){
@@ -3494,6 +3529,10 @@
       if(autoAIRunning){ toast('🤖 AI 正在依序行動，請等待 AI 完成後再結算'); return; }
       syncUnavailablePlayersForRound();
       const eventToApply=normalizePendingEvent(pendingEvent||state.pendingEvent);
+      if(force && govOrderPending()){
+        state.govOrderDecisionRound=state.round;
+        log('⏭️ 主持人強制結算：政府官員未發動緊急行政命令，視為保留本回合事件。');
+      }
       if(eventToApply && !state.eventApplied && !state.eventCancelled){
         if(govOrderPending()){
           render();
@@ -4053,7 +4092,7 @@
       const page=Math.max(0,Math.min(2,Number(tab)||0));
       const pages=[
         `<h2>🎯 這局要幹嘛？</h2><p>12 回合全球資本生存戰；GRI 達 20 級會引爆金融海嘯，終局比較合法總淨資產：合法現金 + 房產市值 + 股票市值 − 總負債。</p><p class="badge warn">詐騙集團黑錢不計入終局淨值；完成秘密劇本可獲 600、800、1,000 或 1,500 萬額外獎勵。</p>`,
-        `<h2>🎛️ 數值怎麼操作？</h2><p>信用 80～100 利息 10%、60～79 利息 20%、低於 59 利息 30%、0 分禁借。負債上限為房產與股票市值的 2 倍。保險卡會在事件或紅線扣款時自動抵免最多 300 萬。</p><p>中產家庭【家庭儲蓄】：存入 500 萬，下回合領回 575 萬（15% 利息）。</p><p>綠色資產在 ESG 事件獲 100 萬補貼；棕色資產繳 50 萬碳稅。</p>`,
+        `<h2>🎛️ 數值怎麼操作？</h2><p>信用 80～100 利息 10%、60～79 利息 20%、低於 59 利息 30%、0 分禁借。負債上限為房產與股票市值的 2 倍。保險卡會在事件或紅線扣款時自動抵免最多 300 萬。</p><p>中產家庭【家庭儲蓄】：存入 500 萬，下回合領回 575 萬（15% 利息）。</p><p>註：本局所有玩家（包含向系統融資借貸者）每回合繳納之債務利息，皆統一由銀行家收取作為其被動利息收入。</p><p>綠色資產在 ESG 事件獲 100 萬補貼；棕色資產繳 50 萬碳稅。</p>`,
         `<h2>👥 六大陣營圖鑑</h2><div class="target-list">${roleDefs.map(r=>`<div class="target-btn"><span>${r.icon} ${r.name}</span><span>${roleStories[r.id].mission}</span></div>`).join('')}</div>`
       ];
       return `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">${['🎯 核心目標','🎛️ 核心指標','👥 陣營圖鑑'].map((x,i)=>`<button class="pill-btn ${page===i?'highlight':''}" data-manual-tab="${i}">${x}</button>`).join('')}</div><div style="font-size:12px;color:var(--muted);margin-bottom:10px">第 ${page+1} / ${pages.length} 頁</div>${pages[page]}<div style="display:flex;justify-content:space-between;margin-top:18px"><button class="big-btn" style="width:auto" data-manual-prev ${page===0?'disabled':''}>← 上一頁</button><button class="big-btn" style="width:auto" data-manual-next ${page===pages.length-1?'disabled':''}>下一頁 →</button></div>`;
@@ -4175,7 +4214,7 @@
         $('#roleGrid').style.display='none';$('#playerLoginView').style.display='none';$('#briefingView').style.display='block';
         const tabs=[
           `<h2>🎯 這局要幹嘛？</h2><p>這是一場 12 回合的全球資本生存戰。GRI 全球風險指數達 20 級會引爆金融海嘯，最後比較合法總淨資產：合法現金 + 房產市值 + 股票市值 − 總負債。</p><div class="badge warn">⚠️ 詐騙集團黑錢不計入終局淨值，必須洗白或轉成合法資產。</div><p>完成自己的秘密劇本，還能取得 600、800、1,000 或 1,500 萬額外終局獎勵。</p>`,
-          `<h2>🎛️ 數值怎麼操作？</h2><p>信用 80～100 利息 10%、60～79 利息 20%、低於 59 利息 30%、信用 0 禁止借款。負債上限是房產與股票總市值的 2 倍。現金不足時會先嘗試透過保險與資產處理風險。</p><p>綠資 ESG 事件補貼 100 萬、棕資繳 50 萬；政府民怨、銀行準備金、詐騙風險與交易員淨值都有紅線懲罰。</p>`,
+          `<h2>🎛️ 數值怎麼操作？</h2><p>信用 80～100 利息 10%、60～79 利息 20%、低於 59 利息 30%、信用 0 禁止借款。負債上限是房產與股票總市值的 2 倍。現金不足時會先嘗試透過保險與資產處理風險。</p><p>中產家庭【家庭儲蓄】：存入 500 萬，下回合領回 575 萬（15% 利息）。</p><p>註：本局所有玩家（包含向系統融資借貸者）每回合繳納之債務利息，皆統一由銀行家收取作為其被動利息收入。</p><p>綠資 ESG 事件補貼 100 萬、棕資繳 50 萬；政府民怨、銀行準備金、詐騙風險與交易員淨值都有紅線懲罰。</p>`,
           `<h2>👥 六大陣營圖鑑</h2><div class="target-list">${roleDefs.map(r=>`<div class="target-btn"><span>${r.icon} ${r.name}</span><span>${roleStories[r.id].mission}</span></div>`).join('')}</div>`
         ];
         $('#briefingView').innerHTML=`<div class="card"><div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px">${['🎯 核心目標','🎛️ 核心指標','👥 陣營圖鑑'].map((x,i)=>`<button class="pill-btn ${briefingTab===i?'highlight':''}" data-brief-tab="${i}">${x}</button>`).join('')}</div>${tabs[briefingTab]}<div style="display:flex;justify-content:space-between;gap:8px;margin-top:20px"><button class="big-btn" style="width:auto" data-brief-prev>← 上一頁</button><button class="big-btn green" style="width:auto" data-brief-next>${briefingTab===2?'✅ 我已看懂規則，輸入配對 PIN':'下一頁 →'}</button></div></div>`;return;
@@ -4404,7 +4443,7 @@
 
           ${unavailableThisRound?`<div class="badge danger" style="display:block;margin:10px 0;padding:12px;font-size:14px">🚫 你本回合因【${escapeHtml(p.skipReason||'本回合停擺')}】無法行動，系統已自動為你完成跳過，請等待其他玩家決策。</div>`:''}
           ${state.crashed && !state.ended && ['tycoon','middle'].includes(p.id) && !p.hidden.trumpUsed && !isUnavailableThisRound(p) && !((p.id==='tycoon'&&p.cash>=Math.round(state.housePrice*.5))||(p.id==='middle'&&p.cash>=Math.round(state.housePrice*.7)))?`<div class="badge danger" style="display:block;margin:10px 0;padding:12px">💥 金融海嘯已爆發！目前現金不足以發動底牌抄底，請等待主持人進行最終排行榜清算。</div>`:''}
-          ${state.crashed && ['tycoon','middle'].includes(p.id) && !p.hidden.trumpUsed && !isUnavailableThisRound(p) && ((p.id==='tycoon'&&p.cash>=Math.round(state.housePrice*.5))||(p.id==='middle'&&p.cash>=Math.round(state.housePrice*.7)))?`<div class="card" style="margin:10px 0;background:#fff7ed;border:2px solid #f97316"><b>💥 金融海嘯抄底窗口</b><p style="margin:6px 0">是否發動底牌折價買房？</p><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="big-btn red" data-crash-choice="buy" style="width:auto">立即抄底買房</button><button class="big-btn" data-crash-choice="pass" style="width:auto">放棄抄底</button></div></div>`:''}
+          ${state.crashed && ['tycoon','middle'].includes(p.id) && !p.hidden.trumpUsed && !state.crashChoices?.[p.id] && !hasLocalCrashChoice(p.id) && !isUnavailableThisRound(p) && ((p.id==='tycoon'&&p.cash>=Math.round(state.housePrice*.5))||(p.id==='middle'&&p.cash>=Math.round(state.housePrice*.7)))?`<div class="card" style="margin:10px 0;background:#fff7ed;border:2px solid #f97316"><b>💥 金融海嘯抄底窗口</b><p style="margin:6px 0">是否發動底牌折價買房？</p><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="big-btn red" data-crash-choice="buy" style="width:auto">立即抄底買房</button><button class="big-btn" data-crash-choice="pass" style="width:auto">放棄抄底</button></div></div>`:''}
           <div class="action-group" style="${autoAIRunning||unavailableThisRound?'pointer-events:none;opacity:.55;':''}">
             <h4>📦 通用市場交易與借貸（佔用 1 次主要行動；保險僅在實際損失時自動抵免）</h4>
             <div class="btn-grid">
@@ -4453,9 +4492,9 @@
               <button class="pill-btn" data-projection-lock>${projectionLockEnabled?'🔓 解除投影防窺鎖':'📽️ 投影防窺鎖'}</button>
               ${projectionLockEnabled?'':`<button class="pill-btn" data-host-sync ${!Boolean(state?.created)||!hostControlsReady?'disabled':''}>🔗 多裝置同步碼（QR Code 與房號）</button>
               <button class="pill-btn" data-show-all-pins>👁️ 顯示全部 PIN</button>
-              <button class="pill-btn" data-switch-lobby>🔄 切換角色視角</button>
+              <button class="pill-btn" data-switch-lobby>🔄 切換角色視角</button>`}
               <label class="pill-btn" style="cursor:pointer;display:flex;align-items:center;gap:5px"><input type="checkbox" id="autoAdvanceToggle" ${autoAdvanceEnabled?'checked':''}> ⚡ 全員行動完畢自動推進下一回合</label>
-              ${state.humanCount<6?`<button class="pill-btn warn" id="runAllAIBtn" ${state.aiActedThisRound?'disabled':''}>${state.aiActedThisRound?'✅ 本回合 AI 已行動完畢':'🤖 手動強制執行 AI 行動'}</button>`:''}`}
+              ${state.humanCount<6?`<button class="pill-btn warn" id="runAllAIBtn" ${state.aiActedThisRound?'disabled':''}>${state.aiActedThisRound?'✅ 本回合 AI 已行動完畢':'🤖 手動強制執行 AI 行動'}</button>`:''}
             </div>
           </div>
           <div class="host-status-row badge ${autoAdvanceCountdown>0||autoAIRunning||pendingHumanNames().length||pendingAINames().length?'warn':'safe'}" title="${autoAdvanceCountdown>0?'全員行動完畢，將自動推進下一回合':autoAIRunning?'AI 正在依序執行本回合決策（每位間隔 800ms），人類操作暫時鎖定。':pendingHumanNames().length?'AI 待機中：等待最後 '+pendingHumanNames().length+' 位玩家完成作答（'+pendingHumanNames().join('、')+'）':actionProgressSummary()}" aria-live="polite">
@@ -4478,19 +4517,18 @@
               `}
             </div>
             <div class="host-action-slot">
-              ${projectionLockEnabled
-                ? `<div class="badge safe" style="display:block">📽️ 投影模式已啟用：主持人控制按鈕與 PIN 已隱藏</div>`
-                : `<div class="event-actions">
+              ${projectionLockEnabled?`<div class="badge safe" style="display:block;margin-bottom:8px">📽️ 投影模式已啟用：機密與管理控制已隱藏</div>`:''}
+              <div class="event-actions">
                   <button class="big-btn blue" id="drawEventBtn" ${!hostControlsReady||state.eventDrawn||state.crashed||state.ended?'disabled':''}>${state.eventDrawn?'✅ 1. 市場事件卡已自動翻開':'🃏 1. 翻開本回合市場事件卡'}</button>
                   <button class="big-btn green" id="applyEventBtn" ${!hostControlsReady||state.eventApplied||state.eventCancelled||!pendingEvent||govWaiting||state.crashed||state.ended?'disabled':''}>${state.eventApplied?'✅ 2. 事件效果已自動套用':state.eventCancelled?'✅ 2. 事件已作廢':govWaiting?'⏳ 等待政府官員決定':'✅ 2. 套用事件卡效果'}</button>
                   <button class="big-btn green" id="settleBtn" ${!hostControlsReady||state.settled||state.crashed||state.ended?'disabled':''}>💰 3. 執行全場自動收付結算</button>
                   <button class="big-btn blue" id="advanceBtn" ${!hostControlsReady||state.crashed||state.ended?'disabled':''}>⏭️ 4. 進入下一回合（GRI +1）</button>
-                </div>
-                <div class="host-secondary-actions">
+              </div>
+              <div class="host-secondary-actions">
                   <button class="big-btn" id="rankingBtn">🏆 排行榜</button>
                   <button class="big-btn red" id="classEndBtn">⏱️ 課堂到：終局</button>
                   <button class="big-btn red" id="crashBtn" ${currentLevel<4||state.crashed||state.ended||state.gri<20?'disabled':''}>💥 手動崩盤</button>
-                </div>`}
+              </div>
             </div>
           </div>
 
@@ -4498,7 +4536,7 @@
           <div class="host-players">
             ${state.players.map(p => `
               <div class="host-pcard" style="border-top:4px solid ${p.color}">
-                <h4><span>${p.icon} ${p.name} <small style="font-weight:700;color:var(--muted)">${p.human?'👤 真人':'🤖 AI'}</small></span><span style="display:flex;gap:5px;align-items:center">${playerStatusMarkup(p)}${p.human&&!p.eliminated?`<button class="pill-btn" data-regenerate-pin="${p.id}" style="padding:3px 7px;font-size:11px">🔄 重發新 PIN</button>`:''}</span></h4>
+                <h4><span>${p.icon} ${p.name} <small style="font-weight:700;color:var(--muted)">${p.human?'👤 真人':'🤖 AI'}</small></span><span style="display:flex;gap:5px;align-items:center">${playerStatusMarkup(p)}${p.human&&!p.eliminated&&!projectionLockEnabled?`<button class="pill-btn" data-regenerate-pin="${p.id}" style="padding:3px 7px;font-size:11px">🔄 重發新 PIN</button>`:''}</span></h4>
                 <div style="font-size:12px;line-height:1.6">
                   ${p.human?`<span class="badge ${claimState[p.id]?'safe':'dark'}">${claimState[p.id]?'🟢 已連線':'⚪ 未登入（等待掃碼）'}</span>`:''}<br>
                   配對 PIN：<b style="letter-spacing:2px">${p.human?(p.pinHash?'已設定（僅私下發放）':'尚未設定'):'AI 不配置 PIN'}</b><br>
@@ -4506,7 +4544,7 @@
                   總負債：<b>${money(p.debt)}</b>｜信用：<b>${p.credit ?? '無'}</b><br>
                   房產：${(p.greenHouse||0)+(p.brownHouse||0)} 棟｜股票：${(p.greenStock||0)+(p.brownStock||0)} 張<br>
                   大絕招：${p.hidden.ultUsed?'已發動':'未發動'}｜底牌：${p.hidden.trumpUsed?'已翻開':'蓋牌中'}
-                  ${p.human&&!claimState[p.id]&&!p.eliminated?`<br><button class="pill-btn warn" data-ai-takeover="${p.id}">🤖 暫由 AI 代管</button>`:''}
+                  ${p.human&&!claimState[p.id]&&!p.eliminated&&!projectionLockEnabled?`<br><button class="pill-btn warn" data-ai-takeover="${p.id}">🤖 暫由 AI 代管</button>`:''}
                 </div>
               </div>
             `).join('')}
@@ -4815,7 +4853,11 @@
       if(crashChoice){
         const p=player(activeView); if(!p) return;
         const choice=crashChoice.dataset.crashChoice;
-        if(firebaseRoomRef) requestCrossRoleCommand('crashChoice',{choice});
+        markLocalCrashChoice(p.id);
+        if(firebaseRoomRef){
+          const sent=requestCrossRoleCommand('crashChoice',{choice},{onResult:result=>{if(result?.status!=='approved') clearLocalCrashChoice(p.id);}});
+          if(!sent) clearLocalCrashChoice(p.id);
+        }
         else {
           if(choice==='buy'){
             const cost=p.id==='tycoon'?Math.round(state.housePrice*0.5):Math.round(state.housePrice*0.7);
@@ -4836,6 +4878,7 @@
               state.crashChoices[p.id]='pass';
             },'選擇放棄本次崩盤抄底。',{allowDuringCrash:true,allowAfterMain:true,auto:true});
           }
+          if(!state.crashChoices?.[p.id]) clearLocalCrashChoice(p.id);
           render();
           maybeAutoFinalizeCrash();
         }
